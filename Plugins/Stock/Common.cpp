@@ -398,7 +398,7 @@ bool CCommon::IsMarketSession()
 		return false;
 	if (minutes > 11 * 60 + 30 && minutes < 12 * 60 + 55)  // 11:30-12:55午休
 		return false;
-	if (minutes > 15 * 60)              // 15:00之后
+	if (minutes > 16 * 60)              // 15:00之后
 		return false;
 	return true;
 }

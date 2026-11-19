@@ -109,7 +109,7 @@ private:
 
 private:
 	bool m_valid{ false };
-	UIViewMode m_viewMode{ UI_VIEW_TIMELINE };
+	UIViewMode m_viewMode{ UI_VIEW_MIN5_KLINE };
 
 	// ===== 指标缓存序列（与fullTimeline等长）=====
 	std::vector<MACDData> m_macd;
