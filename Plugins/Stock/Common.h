@@ -17,6 +17,8 @@ enum UIViewMode
 	UI_VIEW_DAY_KLINE,		// 日K线界面
 };
 
+extern UIViewMode defualt_view_mode;
+
 extern const COLORREF AVG_RED_COLORS[];
 extern const COLORREF AVG_GREEN_COLORS[];
 

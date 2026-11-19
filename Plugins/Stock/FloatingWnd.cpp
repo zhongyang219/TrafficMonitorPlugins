@@ -82,7 +82,7 @@ void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLeft, int 
 	}
 }
 
-#define ORDER_BOOK_WIDTH          g_data.RDPI(168)     // 右侧信息面板宽度
+#define ORDER_BOOK_WIDTH          g_data.RDPI(128)     // 右侧信息面板宽度
 
 enum {
 	IDC_TIMELINE_BTN = 1001,
@@ -233,7 +233,7 @@ LRESULT CFloatingWnd::OnUpdateStatus(WPARAM wParam, LPARAM lParam)
 	return 0;
 }
 
-CFloatingWnd::CFloatingWnd() : m_isDestroying(FALSE), m_viewMode(UI_VIEW_MIN5_KLINE)
+CFloatingWnd::CFloatingWnd() : m_isDestroying(FALSE), m_viewMode(defualt_view_mode)
 {
 }
 
@@ -352,11 +352,13 @@ void CFloatingWnd::OnPaint()
 	// 大盘在K线模式下不显示盘口（所有K线模式m_viewMode>=UI_VIEW_MIN5_KLINE，自动覆盖）
 	bool isIndexKLine = isIndex && m_viewMode >= UI_VIEW_MIN5_KLINE;
 
-	const int stockListWidth = m_showStockList ? g_data.RDPI(65) : 0;  // 左侧股票列表面板宽度
+	// 分时界面采用左右分屏：左侧5分钟数据、右侧分时数据，中间的股票名称列作为分隔
+	const bool splitTimelineMode = (m_viewMode == UI_VIEW_TIMELINE);
+	const int stockListWidth = (m_showStockList && !splitTimelineMode) ? g_data.RDPI(65) : 0;  // 左侧股票列表面板宽度
 	const int orderBookWidth = isIndexKLine ? 0 : ORDER_BOOK_WIDTH;
 	const int chartWidth = w - orderBookWidth;
 	// 左侧Y轴坐标区域宽度（所有图表统一预留）
-	const int yAxisWidth = g_data.RDPI(50);
+	const int yAxisWidth = g_data.RDPI(44);
 
 	const int headerHeight = g_data.RDPI(26);
 	const int xAxisLabelHeight = g_data.RDPI(20);
@@ -567,8 +569,8 @@ void CFloatingWnd::OnPaint()
 			SafeShowWindow(m_btnOrderBook, showObBtns);
 		}
 
-		// 左侧股票列表面板（无论分时数据是否加载都绘制）
-		if (m_showStockList)
+		// 左侧股票列表面板（无论分时数据是否加载都绘制；分时分屏时改到中间绘制）
+		if (m_showStockList && !splitTimelineMode)
 			m_stockListPanel.Draw(memDC, 0, headerHeight + relatedBarHeight, stockListWidth, h - headerHeight - indexBarHeight - relatedBarHeight, m_stock_id);
 
 		// 集合竞价模式绘制（主图+副图各占一半）
@@ -730,6 +732,151 @@ void CFloatingWnd::OnPaint()
 			{
 				m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook, klineData, m_viewMode);
 			}
+		}
+		else if (m_viewMode == UI_VIEW_TIMELINE && !timelinePoint.empty())
+		{
+			// 分时界面左右分屏：左列显示5分钟数据，右列显示分时数据，中间用股票名称（股票列表）列分隔
+			CStockIndicator::CalcAllRollingAvgPrices(timelinePoint);
+
+			// 加载5分钟K线数据并转换为分时点序列（左列）
+			std::vector<STOCK::TimelinePoint> min5Points;
+			std::vector<STOCK::KLinePoint> min5KLine;
+			{
+				std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+				auto stockData = g_data.GetStockData(m_stock_id);
+				if (stockData)
+				{
+					auto min5Obj = stockData->getMin5KLineData();
+					if (min5Obj)
+					{
+						min5KLine = min5Obj->data;
+						for (const auto& kp : min5Obj->data)
+						{
+							STOCK::TimelinePoint tp;
+							// 从 "YYYY-MM-DD HH:MM" 格式中提取 "HH:MM"
+							auto spacePos = kp.day.find(' ');
+							if (spacePos != std::string::npos && kp.day.length() > spacePos + 5)
+								tp.time = kp.day.substr(spacePos + 1, 5);
+							else if (kp.day.length() >= 5 && kp.day[2] == ':')
+								tp.time = kp.day.substr(0, 5);
+							else
+								tp.time = kp.day;
+							tp.fullTime = kp.day;
+							tp.price = kp.close;
+							tp.openPrice = kp.open;
+							tp.averagePrice = kp.close;
+							tp.volume = kp.volume;
+							tp.amount = static_cast<STOCK::Amount>(kp.volume) * kp.close;
+							min5Points.push_back(tp);
+						}
+					}
+				}
+			}
+			CStockIndicator::CalcAllRollingAvgPrices(min5Points);
+
+			// 左右两列各占一半，不分隔（不显示中间的股票列表列）
+			const int leftColumnW = chartWidth / 2;
+			const int rightColumnX = leftColumnW;
+			const int rightColumnW = chartWidth - rightColumnX;
+
+			// 左列只显示最近18根5分钟K线，右列只显示最近18根1分钟数据
+			int splitTotalPoints = static_cast<int>(timelinePoint.size());
+			int splitVisibleCount = min(18, splitTotalPoints);
+			m_timelineLastTotalPoints = splitTotalPoints;
+			int splitStartIndex = max(0, splitTotalPoints - splitVisibleCount);
+
+			int total5 = static_cast<int>(min5Points.size());
+			int visible5 = min(18, total5);
+			int startIndex5 = max(0, total5 - visible5);
+
+			// 顶部标题栏保持整窗一条，不在两列内重复
+			{
+				TimelineDrawContext headerCtx;
+				headerCtx.windowWidth = w;
+				headerCtx.realtimeData = realtimeData;
+				CTimelineChart::HoverState headerHover;
+				headerHover.viewMode = m_viewMode;
+				headerHover.stockId = m_stock_id;
+				m_timelineChart.DrawTimelineHeader(memDC, headerCtx, headerHover);
+			}
+
+			// 两列的悬停状态：仅鼠标所在列填充悬停数据，另一列只保留显示开关
+			CTimelineChart::HoverState leftHover, rightHover;
+			auto initHover = [&](CTimelineChart::HoverState& hs, UIViewMode mode, bool withData)
+				{
+					hs.viewMode = mode;
+					hs.showMA = m_showMA;
+					hs.showBollBands = m_showBollBands;
+					hs.showTrendView = m_showTrendView;
+					hs.showChipPeak = m_showChipPeak;
+					hs.expandedMode = m_expandedMode;
+					hs.timelineScrollOffset = m_timelineScrollOffset;
+					hs.timelineVisibleCount = m_timelineVisibleCount;
+					hs.timelineLastTotalPoints = m_timelineLastTotalPoints;
+					hs.stockId = m_stock_id;
+					hs.mousePos = m_mousePos;
+					if (!withData)
+						return;
+					hs.isHoveringVolume = m_isHoveringVolume;
+					hs.hoveredBarIndex = m_hoveredBarIndex;
+					hs.hoveredData = m_hoveredData;
+					hs.hoverMa1 = m_hoverMa1; hs.hoverMa5 = m_hoverMa5;
+					hs.hoverMa10 = m_hoverMa10; hs.hoverMa20 = m_hoverMa20;
+					hs.hoverPrevMa1 = m_hoverPrevMa1; hs.hoverPrevMa5 = m_hoverPrevMa5;
+					hs.hoverPrevMa10 = m_hoverPrevMa10; hs.hoverPrevMa20 = m_hoverPrevMa20;
+					hs.hoverTip = m_hoverTip;
+					hs.timelinePriceTitleTip = m_timelinePriceTitleTip;
+					hs.timelineVolumeTitleTip = m_timelineVolumeTitleTip;
+					hs.timelineMacdTitleTip = m_timelineMacdTitleTip;
+					hs.timelineKdjTitleTip = m_timelineKdjTitleTip;
+					hs.timelineWrTitleTip = m_timelineWrTitleTip;
+					hs.timelineRsiTitleTip = m_timelineRsiTitleTip;
+				};
+			initHover(leftHover, UI_VIEW_MIN5_KLINE, m_hoveredHalf == 0);
+			initHover(rightHover, UI_VIEW_TIMELINE, m_hoveredHalf == 1);
+
+			// 左列：5分钟K线数据
+			if (visible5 > 0)
+			{
+				DrawTimelineColumn(memDC, realtimeData, min5Points, &min5KLine,
+					m_min5SplitModel, m_min5SplitModelLoaded, m_min5SplitModelDataSize, m_min5SplitModelViewMode,
+					UI_VIEW_MIN5_KLINE, 0, leftColumnW, yAxisWidth, startIndex5, visible5,
+					leftHover, headerHeight, relatedBarHeight, xAxisLabelHeight, indexBarHeight, h);
+			}
+
+			// 右列：分时数据
+			DrawTimelineColumn(memDC, realtimeData, timelinePoint, &klineData,
+				m_indicatorModel, m_indicatorLoaded, m_lastIndicatorDataSize, m_lastIndicatorViewMode,
+				UI_VIEW_TIMELINE, rightColumnX, rightColumnW, yAxisWidth, splitStartIndex, splitVisibleCount,
+				rightHover, headerHeight, relatedBarHeight, xAxisLabelHeight, indexBarHeight, h);
+
+			// 应用信号颜色到按钮背景（以右侧分时图为准）
+			ApplySignalColors(rightHover.bollSignalColor, rightHover.macdSignalColor, rightHover.kdjSignalColor,
+				rightHover.wrSignalColor, rightHover.rsiSignalColor, rightHover.maSignalColor);
+
+			// 左侧指标按钮显示（位置已由上方公共定位块按左列Y轴区域设置）
+			SafeShowWindow(m_btnMA, true);
+			SafeShowWindow(m_btnBoll, true);
+			SafeShowWindow(m_btnIndicatorMACD, true);
+			SafeShowWindow(m_btnIndicatorKDJ, true);
+			SafeShowWindow(m_btnIndicatorWR, true);
+			SafeShowWindow(m_btnIndicatorRSI, true);
+			SafeShowWindow(m_btnIndicatorCJL, false);
+			m_btnIndicatorMACD.Invalidate();
+			m_btnIndicatorKDJ.Invalidate();
+			m_btnIndicatorWR.Invalidate();
+			m_btnIndicatorRSI.Invalidate();
+
+			// 右侧盘口/筹码峰/成交明细
+			if (m_showTickDetail)
+			{
+				m_orderBookPanel.DrawTickDetail(memDC, chartWidth, w,
+					h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook);
+			}
+			else if (m_showChipPeak)
+				m_chipPeakPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, realtimeData, chipData, timelinePoint, m_viewMode);
+			else
+				m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook, klineData, m_viewMode);
 		}
 		else if (!timelinePoint.empty())
 		{
@@ -1187,6 +1334,227 @@ void CFloatingWnd::OnPaint()
 	memDC.SelectObject(pOldBitmap);
 }
 
+// 绘制分屏中的一列图表（走势图 + 成交量 + MACD + 可选的KDJ/W&R/RSI）
+// columnX/columnWidth 为该列在窗口中的横向范围（含左侧Y轴留白），列内图形从 columnX + yAxisWidth 开始
+void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realtimeData,
+	std::vector<STOCK::TimelinePoint>& fullPoints,
+	const std::vector<STOCK::KLinePoint>* klineData,
+	TechnicalIndicatorModel& indicatorModel,
+	bool& modelLoaded, int& modelDataSize, UIViewMode& modelViewMode,
+	UIViewMode viewMode,
+	int columnX, int columnWidth, int yAxisWidth,
+	int startIndex, int visibleCount,
+	CTimelineChart::HoverState& hover,
+	int headerHeight, int relatedBarHeight, int xAxisLabelHeight, int indexBarHeight,
+	int windowHeight)
+{
+	const int totalPoints = static_cast<int>(fullPoints.size());
+	if (totalPoints <= 0)
+		return;
+
+	visibleCount = max(1, min(visibleCount, totalPoints));
+	startIndex = max(0, min(startIndex, totalPoints - visibleCount));
+
+	std::vector<STOCK::TimelinePoint> subTimeline(
+		fullPoints.begin() + startIndex,
+		fullPoints.begin() + startIndex + visibleCount);
+
+	const int titleH = g_data.RDPI(16);
+	int chartArea = windowHeight - headerHeight - relatedBarHeight - xAxisLabelHeight - indexBarHeight;
+	int priceChartHeight, macdChartHeight, kdjChartHeight, volumeChartHeight;
+	if (m_expandedMode)
+	{
+		priceChartHeight = chartArea * 3 / 5;
+		macdChartHeight = chartArea / 5;
+		kdjChartHeight = chartArea / 5;
+		volumeChartHeight = 0;  // 放大模式不显示独立成交量图
+	}
+	else
+	{
+		priceChartHeight = chartArea * 2 / 5;
+		macdChartHeight = chartArea / 5;
+		kdjChartHeight = chartArea / 5;
+		volumeChartHeight = chartArea / 5;
+	}
+
+	int origPriceTop = headerHeight + relatedBarHeight;
+	int origVolTop = origPriceTop + priceChartHeight;
+	int origIndicatorTop = origVolTop + volumeChartHeight;
+	// KDJ/W&R/RSI图形区域隐藏时区域高度归0，空出的位置由MACD图形向下扩展占用
+	int kdjChartHeightEff = m_showKdjChart ? kdjChartHeight : 0;
+	int macdChartHeightEff = m_showKdjChart ? macdChartHeight : (macdChartHeight + kdjChartHeight);
+	int origKdjTop = origIndicatorTop + macdChartHeightEff;
+
+	TimelineDrawContext ctx;
+	ctx.chartLeft = columnX + yAxisWidth;
+	ctx.chartWidth = max(1, columnWidth - yAxisWidth);
+	ctx.windowWidth = columnX;  // 列内绘制不使用
+	ctx.chartHeight = windowHeight;
+	ctx.priceChartTop = origPriceTop + titleH;
+	ctx.priceChartHeight = priceChartHeight - titleH;
+	ctx.volumeChartTop = origVolTop + titleH;
+	ctx.volumeChartHeight = volumeChartHeight - titleH;
+	ctx.macdChartTop = origIndicatorTop + titleH;
+	ctx.macdChartHeight = macdChartHeightEff - titleH;
+	ctx.positionY = origKdjTop + kdjChartHeightEff + g_data.RDPI(2);
+	ctx.realtimeData = realtimeData;
+	ctx.timelinePoint = &subTimeline;
+	ctx.fullTimeline = &fullPoints;
+	ctx.startIndex = startIndex;
+	ctx.visibleCount = visibleCount;
+	ctx.xAxisPoints = (viewMode >= UI_VIEW_MIN5_KLINE) ? 0 : visibleCount;
+	ctx.klineData = klineData;
+	ctx.overlayKDJInMacd = m_overlayKDJInMacd;
+
+	// 技术指标模型缓存：序列长度/视图模式变化时才重算
+	{
+		bool sizeChanged = (totalPoints != modelDataSize);
+		bool modeChanged = (viewMode != modelViewMode);
+		static const std::vector<STOCK::KLinePoint> emptyKLine;
+		if (!modelLoaded || sizeChanged || modeChanged || !indicatorModel.IsValid())
+		{
+			indicatorModel.UpdateAll(fullPoints, klineData ? *klineData : emptyKLine, viewMode);
+			modelLoaded = true;
+			modelDataSize = totalPoints;
+			modelViewMode = viewMode;
+		}
+		ctx.indicatorModel = &indicatorModel;
+	}
+
+	// 使用完整数据中已计算好的MA值
+	{
+		const auto& lastPt = subTimeline.back();
+		ctx.ma1 = lastPt.price;
+		ctx.ma5 = lastPt.ma5;
+		ctx.ma10 = lastPt.ma10;
+		ctx.ma20 = lastPt.ma20;
+		if (subTimeline.size() >= 2)
+		{
+			const auto& prevPt = subTimeline[subTimeline.size() - 2];
+			ctx.prevMa1 = prevPt.price;
+			ctx.prevMa5 = prevPt.ma5;
+			ctx.prevMa10 = prevPt.ma10;
+			ctx.prevMa20 = prevPt.ma20;
+		}
+	}
+
+	// 计算整齐Y轴范围（与单列绘制保持一致）
+	{
+		STOCK::Price visMax = 0;
+		STOCK::Price visMin = (std::numeric_limits<STOCK::Price>::max)();
+		for (const auto& tp : subTimeline)
+		{
+			if (tp.price > 0)
+			{
+				visMax = (std::max)(visMax, tp.price);
+				visMin = (std::min)(visMin, tp.price);
+			}
+			if (viewMode < UI_VIEW_MIN5_KLINE && tp.averagePrice > 0)
+			{
+				visMax = (std::max)(visMax, tp.averagePrice);
+				visMin = (std::min)(visMin, tp.averagePrice);
+			}
+		}
+		// K线模式：Y轴范围需要包含K线柱的high/low
+		if (viewMode >= UI_VIEW_MIN5_KLINE && klineData)
+		{
+			for (int i = 0; i < visibleCount && (startIndex + i) < static_cast<int>(klineData->size()); i++)
+			{
+				const auto& kp = klineData->at(startIndex + i);
+				if (kp.high > 0)
+					visMax = (std::max)(visMax, kp.high);
+				if (kp.low > 0)
+					visMin = (std::min)(visMin, kp.low);
+			}
+		}
+		// 开启BOLL时把可见区间的布林上下轨纳入Y轴范围
+		if (m_showBollBands && ctx.indicatorModel)
+		{
+			const auto& upperSeq = ctx.indicatorModel->GetBollUpper();
+			const auto& lowerSeq = ctx.indicatorModel->GetBollLower();
+			for (int i = 0; i < visibleCount && (startIndex + i) < totalPoints; i++)
+			{
+				int globalIdx = startIndex + i;
+				if (globalIdx >= static_cast<int>(upperSeq.size()))
+					continue;
+				if (upperSeq[globalIdx] > 0)
+					visMax = (std::max)(visMax, upperSeq[globalIdx]);
+				if (lowerSeq[globalIdx] > 0)
+					visMin = (std::min)(visMin, lowerSeq[globalIdx]);
+			}
+		}
+		// 开启基金净值曲线时把IOPV纳入Y轴范围
+		if (m_showJZCurve && viewMode < UI_VIEW_MIN5_KLINE)
+		{
+			for (const auto& tp : subTimeline)
+			{
+				if (tp.iopv > 0)
+				{
+					visMax = (std::max)(visMax, tp.iopv);
+					visMin = (std::min)(visMin, tp.iopv);
+				}
+			}
+		}
+		if (visMin == (std::numeric_limits<STOCK::Price>::max)() || visMax <= visMin)
+		{
+			STOCK::Price priceLimit = ctx.realtimeData.priceLimit;
+			visMax = ctx.realtimeData.prevClosePrice + priceLimit;
+			visMin = ctx.realtimeData.prevClosePrice - priceLimit;
+		}
+
+		const double DIV_COUNT = (viewMode >= UI_VIEW_MIN5_KLINE) ? 4.0 : 6.0;
+		const double MIN_STEP = 0.001;
+		double axisMin, axisMax, niceStep;
+		CStockIndicator::CalcNiceAxisRange(visMin, visMax, DIV_COUNT, MIN_STEP, axisMin, axisMax, niceStep);
+
+		ctx.maxPrice = axisMax;
+		ctx.minPrice = axisMin;
+		ctx.niceStep = niceStep;
+		ctx.unitY = ctx.priceChartHeight / (ctx.maxPrice - ctx.minPrice);
+	}
+
+	memDC.SaveDC();
+	memDC.OffsetViewportOrg(ctx.chartLeft, 0);
+	hover.viewMode = viewMode;
+
+	m_timelineChart.DrawTradingDayBands(memDC, ctx, hover);
+	m_timelineChart.DrawTimelineGridAndLines(memDC, ctx, hover);
+	m_timelineChart.DrawPriceChartArea(memDC, ctx, origPriceTop, priceChartHeight, hover);
+	if (volumeChartHeight > 0)
+	{
+		CIndicatorChart::HoverState volHover;
+		volHover.isHoveringVolume = hover.isHoveringVolume;
+		volHover.hoveredBarIndex = hover.hoveredBarIndex;
+		volHover.viewMode = viewMode;
+		volHover.timelineVolumeTitleTip = hover.timelineVolumeTitleTip;
+		m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+	}
+	{
+		CIndicatorChart::HoverState macdHover;
+		macdHover.viewMode = viewMode;
+		macdHover.timelineMacdTitleTip = hover.timelineMacdTitleTip;
+		macdHover.hoveredBarIndex = hover.hoveredBarIndex;
+		m_indicatorChart.DrawMacdChartArea(memDC, ctx, origIndicatorTop, macdChartHeightEff, hover.timelineMacdTitleTip, macdHover);
+	}
+	if (m_showKdjChart)
+	{
+		CIndicatorChart::HoverState indicatorHover;
+		indicatorHover.isHoveringVolume = hover.isHoveringVolume;
+		indicatorHover.hoveredBarIndex = hover.hoveredBarIndex;
+		indicatorHover.viewMode = viewMode;
+		indicatorHover.timelineKdjTitleTip = hover.timelineKdjTitleTip;
+		indicatorHover.timelineWrTitleTip = hover.timelineWrTitleTip;
+		indicatorHover.timelineRsiTitleTip = hover.timelineRsiTitleTip;
+		indicatorHover.timelineVolumeTitleTip = hover.timelineVolumeTitleTip;
+		auto indicatorType = static_cast<CIndicatorChart::TimelineIndicator>(m_timelineIndicator);
+		m_indicatorChart.DrawIndicatorChartArea(memDC, ctx, origKdjTop, kdjChartHeight, true, indicatorType, indicatorHover);
+	}
+	m_indicatorChart.DrawTimeLabels(memDC, ctx);
+	m_timelineChart.DrawTimelineHoverOverlay(memDC, ctx, hover);
+
+	memDC.RestoreDC(-1);
+}
+
 BOOL CFloatingWnd::OnEraseBkgnd(CDC* pDC)
 {
 	return TRUE; // 不擦除背景
@@ -1211,8 +1579,8 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		return;
 	}
 
-	// 左侧股票列表区域的单击切换
-	if (m_viewMode != UI_VIEW_OVERVIEW && m_showStockList)
+	// 股票列表区域的单击切换（分时界面分屏时不显示股票列表）
+	if (m_viewMode != UI_VIEW_OVERVIEW && m_showStockList && m_viewMode != UI_VIEW_TIMELINE)
 	{
 		const int stockListWidth = g_data.RDPI(65);
 		const int headerHeight = g_data.RDPI(26);
@@ -1220,8 +1588,9 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		const int titleH = g_data.RDPI(16);
 		const int rowHeight = g_data.RDPI(35);
 		const int listTop = headerHeight + relatedBarHeight + titleH + g_data.RDPI(2);
+		const int listX = 0;
 
-		if (point.x >= 0 && point.x < stockListWidth && point.y >= listTop)
+		if (point.x >= listX && point.x < listX + stockListWidth && point.y >= listTop)
 		{
 			int rowIndex = (point.y - listTop) / rowHeight;
 			std::vector<std::wstring> stockCodes;
@@ -1270,8 +1639,8 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 				if (point.x >= 0 && point.x < rowInfo.nameColWidth)
 				{
 					// 单击名称列：切换到走势图
-					m_viewMode = UI_VIEW_MIN5_KLINE;
-					g_data.SetCurrentViewMode(UI_VIEW_MIN5_KLINE);
+					m_viewMode = defualt_view_mode;
+					g_data.SetCurrentViewMode(defualt_view_mode);
 					m_showChipPeak = false;
 					SetStockId(rowInfo.code);
 					UpdateModeButtons();
@@ -1309,8 +1678,8 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 	{
 		// 双击MACD指标标题栏（MACD图区顶部标题条，Y轴区域右侧整行）：切换放大/普通模式
 		{
-			const int yAxisWidth = g_data.RDPI(50);
-			const int stockListWidth = m_showStockList ? g_data.RDPI(65) : 0;
+			const int yAxisWidth = g_data.RDPI(44);
+			const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 			const int headerHeight = g_data.RDPI(26);
 			const int relatedBarHeight = g_data.RDPI(20);
 			const int xAxisLabelHeight = g_data.RDPI(20);
@@ -1323,7 +1692,10 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			const int volumeChartHeight = m_expandedMode ? 0 : chartArea / 5;
 			const int macdTitleTop = headerHeight + relatedBarHeight + priceChartHeight + volumeChartHeight;
 
-			if (point.x >= stockListWidth + yAxisWidth && point.x < clientRect.Width() &&
+			// 图表区右边界（分时界面分屏时排除右侧盘口）
+			const bool isIdxKLineTitle = (GetStockPriority(m_stock_id) < 200) && m_viewMode >= UI_VIEW_MIN5_KLINE;
+			const int obWidthTitle = isIdxKLineTitle ? 0 : ORDER_BOOK_WIDTH;
+			if (point.x >= stockListWidth + yAxisWidth && point.x < clientRect.Width() - obWidthTitle &&
 				point.y >= macdTitleTop && point.y < macdTitleTop + titleH)
 			{
 				OnBnClickedExpandBtn();
@@ -1334,8 +1706,8 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		// 双击Y轴价格区域（MA/BL/MACD等指标按钮上方的左侧Y轴预留区）：切换股票列表显示/隐藏
 		{
 			// 按钮_X和区域右边界都与OnPaint一致：股票列表显示时Y轴区域整体右移一个列表宽度
-			const int yAxisWidth = g_data.RDPI(50);
-			const int stockListWidth = m_showStockList ? g_data.RDPI(65) : 0;
+			const int yAxisWidth = g_data.RDPI(44);
+			const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 			// 与OnPaint布局一致：标题栏+关联股票栏下方是价格图区起点，MA按钮顶 = 指标区起点+标题栏
 			const int headerHeight = g_data.RDPI(26);
 			const int relatedBarHeight = g_data.RDPI(20);
@@ -1350,7 +1722,9 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			const int yAxisTop = headerHeight + relatedBarHeight;
 			const int maBtnTop = yAxisTop + priceChartHeight + volumeChartHeight + titleH;
 
-			if (point.x >= stockListWidth && point.x < stockListWidth + yAxisWidth &&
+			// 分时界面分屏时股票列表列固定作为中间分隔列，不再响应此切换
+			if (m_viewMode != UI_VIEW_TIMELINE &&
+				point.x >= stockListWidth && point.x < stockListWidth + yAxisWidth &&
 				point.y >= yAxisTop && point.y < maBtnTop)
 			{
 				OnBnClickedToggleStockListBtn();
@@ -1462,12 +1836,27 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		bool isIdxKLine = isIdx && m_viewMode >= UI_VIEW_MIN5_KLINE;
 		const int dragOrderBookWidth = isIdxKLine ? 0 : ORDER_BOOK_WIDTH;
 		const int dragChartWidth = dragRect.Width() - dragOrderBookWidth;
-		const int dragYAxisWidth = g_data.RDPI(50);
-		const int dragStockListWidth = m_showStockList ? g_data.RDPI(65) : 0;
+		const int dragYAxisWidth = g_data.RDPI(44);
+		const int dragStockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 		const int dragChartLeft = dragStockListWidth + dragYAxisWidth;
 		const int dragHeaderHeight = g_data.RDPI(26) + g_data.RDPI(20);  // 标题栏+关联股票栏
-		if (m_viewMode != UI_VIEW_OVERVIEW && point.x >= dragChartLeft && point.x < dragChartWidth && point.y >= dragHeaderHeight)
+		// 分时界面分屏：左右两列图表均可开始拖动，中间股票列表列不响应
+		bool dragInLeftHalf = false, dragInRightHalf = false;
+		if (m_viewMode == UI_VIEW_TIMELINE)
 		{
+			// 左右两列各占一半，无分隔
+			const int leftColumnW = dragChartWidth / 2;
+			const int rightColumnX = leftColumnW;
+			dragInLeftHalf = (point.x >= dragYAxisWidth && point.x < leftColumnW);
+			dragInRightHalf = (point.x >= rightColumnX + dragYAxisWidth && point.x < dragChartWidth);
+		}
+		const bool dragInChart = (m_viewMode == UI_VIEW_TIMELINE)
+			? (dragInLeftHalf || dragInRightHalf)
+			: (point.x >= dragChartLeft && point.x < dragChartWidth);
+		if (m_viewMode != UI_VIEW_OVERVIEW && dragInChart && point.y >= dragHeaderHeight)
+		{
+			// 记录拖动起始列：0=分屏左列(5分钟) 1=右列(分时)
+			m_dragHalf = (m_viewMode == UI_VIEW_TIMELINE && dragInLeftHalf) ? 0 : 1;
 			// 分时图拖动（5分钟K线模式和日K线模式也使用分时拖动逻辑）
 			{
 				m_isTimelineDragging = true;
@@ -1619,7 +2008,31 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 				auto stockData = g_data.GetStockData(m_stock_id);
 				if (stockData)
 				{
-					if (m_viewMode == UI_VIEW_DAY_KLINE)
+					if (m_viewMode == UI_VIEW_TIMELINE && m_dragHalf == 0)
+					{
+						// 分时界面分屏拖动左列：使用5分钟K线数据计算可见范围
+						auto min5KLineObj = stockData->getMin5KLineData();
+						if (min5KLineObj)
+						{
+							for (const auto& kp : min5KLineObj->data)
+							{
+								STOCK::TimelinePoint tp;
+								auto spacePos = kp.day.find(' ');
+								if (spacePos != std::string::npos && kp.day.length() > spacePos + 5)
+									tp.time = kp.day.substr(spacePos + 1, 5);
+								else if (kp.day.length() >= 5 && kp.day[2] == ':')
+									tp.time = kp.day.substr(0, 5);
+								else
+									tp.time = kp.day;
+								tp.fullTime = kp.day;
+								tp.price = kp.close;
+								tp.openPrice = kp.open;
+								tp.volume = kp.volume;
+								timelinePoint.push_back(tp);
+							}
+						}
+					}
+					else if (m_viewMode == UI_VIEW_DAY_KLINE)
 					{
 						// 日K线模式：使用日K线数据计算可见范围
 						auto klineObj = stockData->getKLineData();
@@ -1701,8 +2114,20 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 			// 像素偏移转换为数据点偏移
 			CRect clientRect;
 			GetClientRect(&clientRect);
-			int yAxisW = g_data.RDPI(50);
+			int yAxisW = g_data.RDPI(44);
 			int effectiveWidth = clientRect.Width() - yAxisW;
+			if (m_viewMode == UI_VIEW_TIMELINE)
+			{
+				// 分屏时按拖动起始列的实际图表宽度换算
+				const int obWidth = ORDER_BOOK_WIDTH;
+				const int splitChartWidth = clientRect.Width() - obWidth;
+				// 左右两列各占一半，无分隔
+				const int leftColumnW = splitChartWidth / 2;
+				effectiveWidth = (m_dragHalf == 0)
+					? (leftColumnW - yAxisW)
+					: (splitChartWidth - leftColumnW - yAxisW);
+			}
+			effectiveWidth = max(1, effectiveWidth);
 			int pointsDelta = static_cast<int>(dx * static_cast<float>(visibleCount) / effectiveWidth);
 			int newOffset = m_timelineDragStartOffset - pointsDelta;
 			newOffset = max(0, min(newOffset, maxOffset));
@@ -1723,9 +2148,20 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 	bool isIndexKLine = isIndex && m_viewMode >= UI_VIEW_MIN5_KLINE;
 	const int orderBookWidth = isIndexKLine ? 0 : ORDER_BOOK_WIDTH;
 	const int chartWidth = rect.Width() - orderBookWidth;
-	const int yAxisWidth = g_data.RDPI(50);
-	const int stockListWidth = m_showStockList ? g_data.RDPI(65) : 0;
+	const int yAxisWidth = g_data.RDPI(44);
+	const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 	const int chartLeft = stockListWidth + yAxisWidth;
+	// 分时界面分屏几何：左列5分钟数据、中间股票列表列、右列分时数据
+	const bool splitTimeline = (m_viewMode == UI_VIEW_TIMELINE);
+	const int splitLeftColumnW = splitTimeline ? chartWidth / 2 : 0;
+	const int splitRightColumnX = splitLeftColumnW;
+	bool splitHoverLeft = false;
+	bool splitHoverRight = false;
+	if (splitTimeline)
+	{
+		splitHoverLeft = (point.x >= yAxisWidth && point.x < splitLeftColumnW);
+		splitHoverRight = (point.x >= splitRightColumnX + yAxisWidth && point.x < chartWidth);
+	}
 	const int headerHeight = g_data.RDPI(26);
 	const int xAxisLabelHeight = g_data.RDPI(20);
 	const int singleBarHeight = g_data.RDPI(20);
@@ -1741,6 +2177,7 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 
 	m_isHoveringVolume = false;
 	int prevHoveredBarIndex = m_hoveredBarIndex;
+	const int prevHoveredHalf = m_hoveredHalf;
 	m_hoveredBarIndex = -1;
 
 	std::vector<STOCK::TimelinePoint> timelinePoint;
@@ -1749,7 +2186,33 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		auto stockData = g_data.GetStockData(m_stock_id);
 		if (stockData)
 		{
-			if (m_viewMode == UI_VIEW_DAY_KLINE)
+			if (m_viewMode == UI_VIEW_TIMELINE && splitHoverLeft)
+			{
+				// 分屏左列：使用5分钟数据
+				auto min5KLineObj = stockData->getMin5KLineData();
+				if (min5KLineObj)
+				{
+					for (const auto& kp : min5KLineObj->data)
+					{
+						STOCK::TimelinePoint tp;
+						auto spacePos = kp.day.find(' ');
+						if (spacePos != std::string::npos && kp.day.length() > spacePos + 5)
+							tp.time = kp.day.substr(spacePos + 1, 5);
+						else if (kp.day.length() >= 5 && kp.day[2] == ':')
+							tp.time = kp.day.substr(0, 5);
+						else
+							tp.time = kp.day;
+						tp.fullTime = kp.day;
+						tp.price = kp.close;
+						tp.openPrice = kp.open;
+						tp.averagePrice = kp.close;
+						tp.volume = kp.volume;
+						tp.amount = static_cast<STOCK::Amount>(kp.volume) * kp.close;
+						timelinePoint.push_back(tp);
+					}
+				}
+			}
+			else if (m_viewMode == UI_VIEW_DAY_KLINE)
 			{
 				// 日K线模式：使用日K线数据
 				auto klineObj = stockData->getKLineData();
@@ -1834,16 +2297,36 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		}
 	}
 
-	if (!timelinePoint.empty() && point.x >= chartLeft && point.x < chartWidth)
+	const bool hoverInChart = splitTimeline ? (splitHoverLeft || splitHoverRight)
+		: (point.x >= chartLeft && point.x < chartWidth);
+	if (!timelinePoint.empty() && hoverInChart)
 	{
+		if (splitTimeline)
+			m_hoveredHalf = splitHoverLeft ? 0 : 1;
+		// 当前悬停列的有效图表左右边界
+		int hoverChartLeft = splitTimeline ? (splitHoverLeft ? yAxisWidth : splitRightColumnX + yAxisWidth) : chartLeft;
+		int hoverChartRight = splitTimeline ? (splitHoverLeft ? splitLeftColumnW : chartWidth) : chartWidth;
+		// 悬停列使用的指标参数模式（分屏左列为5分钟K线）
+		const UIViewMode paramMode = (splitTimeline && splitHoverLeft) ? UI_VIEW_MIN5_KLINE : m_viewMode;
 		// 计算可见范围（与OnPaint一致）
 		int totalPoints = static_cast<int>(timelinePoint.size());
-		int visibleCount = min(m_timelineVisibleCount, totalPoints);
-		int maxOffset = max(0, totalPoints - visibleCount);
-		// 自动跟随：如果当前在末尾或需要自动滚动
-		if (m_timelineScrollOffset < 0 || m_timelineScrollOffset >= maxOffset)
-			m_timelineScrollOffset = maxOffset;
-		int startIndex = max(0, min(m_timelineScrollOffset, maxOffset));
+		int visibleCount;
+		int startIndex;
+		if (splitTimeline)
+		{
+			// 分屏：左右两列都只显示最近18根数据
+			visibleCount = min(18, totalPoints);
+			startIndex = max(0, totalPoints - visibleCount);
+		}
+		else
+		{
+			visibleCount = min(m_timelineVisibleCount, totalPoints);
+			int maxOffset = max(0, totalPoints - visibleCount);
+			// 自动跟随：如果当前在末尾或需要自动滚动
+			if (m_timelineScrollOffset < 0 || m_timelineScrollOffset >= maxOffset)
+				m_timelineScrollOffset = maxOffset;
+			startIndex = max(0, min(m_timelineScrollOffset, maxOffset));
+		}
 
 		// 构建可见子向量并计算MA值（与OnPaint一致）
 		CStockIndicator::CalcAllRollingAvgPrices(timelinePoint);
@@ -1852,11 +2335,10 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		std::vector<STOCK::TimelinePoint> subTimeline(subStart, subEnd);
 
 		// 鼠标坐标减去图表左边界，对应到分时图内部坐标
-		int adjX = point.x - chartLeft;
-		int effectiveWidth = chartWidth - chartLeft;
-		// 按索引比例计算鼠标对应的可见数据索引
-		// 分时模式X轴基于m_timelineVisibleCount固定格数，K线模式基于实际数据点数
-		int xSlotCount = (m_viewMode >= UI_VIEW_MIN5_KLINE) ? visibleCount : m_timelineVisibleCount;
+		int adjX = point.x - hoverChartLeft;
+		int effectiveWidth = hoverChartRight - hoverChartLeft;
+		// 分屏两列均按实际可见根数计算，单列分时模式按固定格数
+		int xSlotCount = (splitTimeline || m_viewMode >= UI_VIEW_MIN5_KLINE) ? visibleCount : m_timelineVisibleCount;
 		int relIndex = static_cast<int>(adjX * static_cast<float>(xSlotCount) / effectiveWidth);
 		relIndex = max(0, min(relIndex, visibleCount - 1));
 
@@ -1896,11 +2378,11 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 			// MACD固定显示，始终计算悬停提示（用完整数据确保EMA收敛）
 			{
 				int shortP = 12, longP = 26, signalP = 9;
-				if (m_viewMode == UI_VIEW_MIN5_KLINE)
+				if (paramMode == UI_VIEW_MIN5_KLINE)
 				{
 					shortP = 7; longP = 15; signalP = 5;
 				}
-				else if (m_viewMode == UI_VIEW_TIMELINE)
+				else if (paramMode == UI_VIEW_TIMELINE)
 				{
 					shortP = 6; longP = 12; signalP = 4;
 				}
@@ -1926,11 +2408,11 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 			{
 				// 5分钟K线用8,3,3参数，分时(1分钟)用7,3,3参数，30分钟和日K用默认9,3,3
 				int kdjN = 9, kdjM1 = 3, kdjM2 = 3;
-				if (m_viewMode == UI_VIEW_MIN5_KLINE)
+				if (paramMode == UI_VIEW_MIN5_KLINE)
 				{
 					kdjN = 8; kdjM1 = 3; kdjM2 = 3;
 				}
-				else if (m_viewMode == UI_VIEW_TIMELINE)
+				else if (paramMode == UI_VIEW_TIMELINE)
 				{
 					kdjN = 7; kdjM1 = 3; kdjM2 = 3;
 				}
@@ -1984,13 +2466,28 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 			m_hoverPrevMa1 = 0; m_hoverPrevMa5 = 0; m_hoverPrevMa10 = 0; m_hoverPrevMa20 = 0;
 		}
 
-		// 只在悬停状态变化时重绘图表区域，避免按钮闪烁
+		// 只在悬停状态变化时重绘图表区域，避免按钮闪烁（分屏时列切换也要重绘）
 		bool hoverChanged = (m_isHoveringVolume != (prevHoveredBarIndex >= 0) ||
-			m_hoveredBarIndex != prevHoveredBarIndex);
+			m_hoveredBarIndex != prevHoveredBarIndex ||
+			m_hoveredHalf != prevHoveredHalf);
 		if (hoverChanged)
 		{
 			InvalidateRect(CRect(0, headerHeight, chartWidth, rect.Height()));
 		}
+	}
+	else if (splitTimeline && m_isHoveringVolume)
+	{
+		// 分屏时鼠标移到中间股票列表列或图表外：清除悬停状态
+		m_isHoveringVolume = false;
+		m_hoveredBarIndex = -1;
+		m_hoveredHalf = -1;
+		m_hoverTip.Empty();
+		m_timelineVolumeTitleTip.Empty();
+		m_timelineMacdTitleTip.Empty();
+		m_timelineKdjTitleTip.Empty();
+		m_timelineWrTitleTip.Empty();
+		m_timelineRsiTitleTip.Empty();
+		InvalidateRect(CRect(0, headerHeight, chartWidth, rect.Height()));
 	}
 }
 
@@ -2201,13 +2698,29 @@ BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 			CRect clientRect;
 			GetClientRect(&clientRect);
 			ScreenToClient(&pt);
-			const int yAxisWidth = g_data.RDPI(50);
-			const int stockListWidth = m_showStockList ? g_data.RDPI(65) : 0;
-			const int chartLeft = stockListWidth + yAxisWidth;
+			const int yAxisWidth = g_data.RDPI(44);
+			const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
+			int chartLeft = stockListWidth + yAxisWidth;
 			const int orderBookWidth = ORDER_BOOK_WIDTH;
 			int chartWidth = clientRect.Width() - orderBookWidth;
-			int adjX = pt.x - chartLeft;
 			int effectiveWidth = chartWidth - chartLeft;
+			if (m_viewMode == UI_VIEW_TIMELINE)
+			{
+				// 分屏：按鼠标所在列计算缩放中心
+				const int leftColumnW = chartWidth / 2;
+				const int rightColumnX = leftColumnW;
+				if (pt.x >= rightColumnX + yAxisWidth && pt.x < chartWidth)
+				{
+					chartLeft = rightColumnX + yAxisWidth;
+					effectiveWidth = chartWidth - chartLeft;
+				}
+				else
+				{
+					chartLeft = yAxisWidth;
+					effectiveWidth = leftColumnW - chartLeft;
+				}
+			}
+			int adjX = pt.x - chartLeft;
 
 			// 鼠标在可见区域中的比例位置
 			float ratio = 0.5f;
@@ -2808,7 +3321,7 @@ LRESULT CFloatingWnd::OnCloseWindow(WPARAM wParam, LPARAM lParam)
 		DestroyWindow();
 	}
 
-	g_data.SetCurrentViewMode(UI_VIEW_MIN5_KLINE);
+	g_data.SetCurrentViewMode(defualt_view_mode);
 	return 0;
 }
 
@@ -2878,7 +3391,7 @@ void CFloatingWnd::OnDestroy()
 		m_CTransparentWnd.DestroyWindow();
 	}
 
-	g_data.SetCurrentViewMode(UI_VIEW_MIN5_KLINE);
+	g_data.SetCurrentViewMode(defualt_view_mode);
 }
 
 void CFloatingWnd::OnTimer(UINT_PTR nIDEvent)

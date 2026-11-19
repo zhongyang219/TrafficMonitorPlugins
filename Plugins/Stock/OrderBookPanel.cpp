@@ -262,8 +262,13 @@ void COrderBookPanel::DrawTickMini(CDC& memDC, const LayoutContext& lc, int star
 		CString priceStr;
 		priceStr.Format(L"%.3f", t.price);
 		CString timeStr(t.timeKey.c_str());
-		CString volStr;
-		volStr.Format(L"%lld", static_cast<long long>(t.vol));
+		// 原成交量（手数）位置改为显示交易金额（价格×股数）：万以内直接显示数字，超过1万折算为万并保留2位小数
+		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
+		CString valueStr;
+		if (std::abs(turnover) >= 10000.0)
+			valueStr.Format(L"%.2f万", turnover / 10000.0);
+		else
+			valueStr.Format(L"%lld", static_cast<long long>(turnover));
 		const wchar_t* dir = isSell ? L"S" : L"B";
 
 		// 行间分隔线
@@ -283,26 +288,25 @@ void COrderBookPanel::DrawTickMini(CDC& memDC, const LayoutContext& lc, int star
 		memDC.SetTextColor(lineColor);
 		memDC.TextOut(lc.textX, textY, leftTxt);
 
-		// 成交量：右对齐，紧挨 S/B；单独按成交额档位配色
-		int volW = memDC.GetTextExtent(volStr).cx;
+		// 交易金额（原成交量位置）：右对齐，紧挨 S/B；单独按成交额档位配色
+		int volW = memDC.GetTextExtent(valueStr).cx;
 		int dirW = memDC.GetTextExtent(dir).cx;
 		int sbX = lc.right - dirW - g_data.RDPI(2);
 		int volX = sbX - volW - g_data.RDPI(12);
 		volX = max(volX, lc.textX + memDC.GetTextExtent(leftTxt).cx + g_data.RDPI(8));
 
-		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
 		COLORREF volColor;
 		if (turnover >= 500000.0) {          // 超大单 ≥50万
 			volColor = isSell ? VOL_COL_HUGE_ASK : VOL_COL_HUGE_BID;
 			memDC.SetTextColor(RGB(160, 160, 160));
-			memDC.TextOut(volX + 1, textY + 1, volStr);
+			memDC.TextOut(volX + 1, textY + 1, valueStr);
 		}
 		else if (turnover >= 200000.0)     // 大单 20万~50万
 			volColor = isSell ? VOL_COL_BIG_ASK : VOL_COL_BIG_BID;
 		else                               // 正常单 <20万
 			volColor = isSell ? VOL_COL_NORMAL_ASK : VOL_COL_NORMAL_BID;
 		memDC.SetTextColor(volColor);
-		memDC.TextOut(volX, textY, volStr);
+		memDC.TextOut(volX, textY, valueStr);
 
 		// 最右：S/B
 		memDC.SetTextColor(lineColor);
@@ -390,13 +394,17 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 		CString priceStr;
 		priceStr.Format(L"%.3f", t.price);
 		CString timeStr(t.timeKey.c_str());
-		CString volStr;
-		volStr.Format(L"%lld", static_cast<long long>(t.vol));
+		// 原成交量（手数）位置改为显示交易金额（价格×股数）：万以内直接显示数字，超过1万折算为万并保留2位小数
+		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
+		CString valueStr;
+		if (std::abs(turnover) >= 10000.0)
+			valueStr.Format(L"%.2f万", turnover / 10000.0);
+		else
+			valueStr.Format(L"%lld", static_cast<long long>(turnover));
 
 		bool isSell = (t.buyOrSell == 1);
 		COLORREF lineColor = isSell ? COLOR_GREEN_DOWN : COLOR_RED_UP;
 
-		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
 		COLORREF volColor;
 		if (turnover >= 500000.0) {          // 超大单 ≥50万
 			volColor = isSell ? VOL_COL_HUGE_ASK : VOL_COL_HUGE_BID;
@@ -424,8 +432,8 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 		memDC.SetTextColor(lineColor);
 		memDC.TextOut(textX, textY, leftTxt);
 
-		// 成交量：右对齐，紧挨 S/B 左侧
-		int volW = memDC.GetTextExtent(volStr).cx;
+		// 交易金额（原成交量位置）：右对齐，紧挨 S/B 左侧
+		int volW = memDC.GetTextExtent(valueStr).cx;
 		int dirW = memDC.GetTextExtent(dir).cx;
 		int sbX = right - dirW - g_data.RDPI(2);
 		int volX = sbX - volW - g_data.RDPI(12);
@@ -433,10 +441,10 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 
 		if (turnover >= 500000.0) {          // 超大单 ≥50万
 			memDC.SetTextColor(RGB(160, 160, 160));
-			memDC.TextOut(volX + 1, textY + 1, volStr);
+			memDC.TextOut(volX + 1, textY + 1, valueStr);
 		}
 		memDC.SetTextColor(volColor);
-		memDC.TextOut(volX, textY, volStr);
+		memDC.TextOut(volX, textY, valueStr);
 
 		// 最右：S/B 右对齐
 		memDC.SetTextColor(lineColor);

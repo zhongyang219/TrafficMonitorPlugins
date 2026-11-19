@@ -617,7 +617,8 @@ namespace
 	// 5分钟/30分钟模式优先展示最后一个交易日（可视序列末尾连续同fullTime日期）的极值，
 	// 可视序列无法界定日期（分时模式）时退回整个可视区间
 	void DrawMacdDIFExtremeMarks(CDC& memDC, const std::vector<MacdPoint>& pts,
-		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts)
+		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts,
+		int chartTop, int chartHeight)
 	{
 		if (pts.size() < 2)
 			return;
@@ -655,10 +656,14 @@ namespace
 			if (pts[i].dif > difHi) { difHi = pts[i].dif; difHiIdx = i; }
 			if (pts[i].dif < difLo) { difLo = pts[i].dif; difLoIdx = i; }
 		}
+		// H/L标记始终贴着MACD区域上下边缘绘制（圆心内缩一个半径）
+		const int markR = g_data.RDPI(8);
+		const int highMarkY = chartTop + markR;
+		const int lowMarkY = chartTop + chartHeight - markR;
 		if (difHiIdx >= 0)
-			DrawDifMark(memDC, pts[difHiIdx].x, pts[difHiIdx].yDif, true);
+			DrawDifMark(memDC, pts[difHiIdx].x, highMarkY, true);
 		if (difLoIdx >= 0 && difLoIdx != difHiIdx)
-			DrawDifMark(memDC, pts[difLoIdx].x, pts[difLoIdx].yDif, false);
+			DrawDifMark(memDC, pts[difLoIdx].x, lowMarkY, false);
 	}
 }
 
@@ -689,7 +694,7 @@ void CIndicatorChart::DrawMACDChart(CDC& memDC, int x, int y, int width, int hei
 	const std::vector<MacdPoint> pts = CollectMacdPoints(macdData, geom, x, width, startIndex, totalPts);
 	DrawMacdDIFDEALines(memDC, pts);
 	DrawMacdKDJOverlay(memDC, modelData, geom, x, y, width, height, startIndex, totalPts);
-	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts);
+	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts, y, height);
 
 	memDC.SelectObject(pOldPen);
 
@@ -779,6 +784,34 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 	int centerY = areaTop + titleH / 2;
 	const COLORREF hoverBgColor = RGB(200, 220, 255);
 
+	// 分屏时单列宽度较窄：按可用宽度自动缩小标题栏字体，并裁剪到图区内，避免文字超出列宽
+	int savedDC = memDC.SaveDC();
+	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
+	CFont titleFont;
+	CFont* pOldTitleFont = nullptr;
+	{
+		CString sampleText = _T("分量:") + perVolStr + _T("分额:") + perAmtStr;
+		if (hover.viewMode == UI_VIEW_MIN5_KLINE)
+			sampleText += _T("MA5:") + formatVolumeMA(volMa5) + _T("MA10:") + formatVolumeMA(volMa10);
+		int availableWidth = ctx.chartWidth - g_data.RDPI(4);
+		int textWidth = memDC.GetTextExtent(sampleText).cx + g_data.RDPI(4) * 4;
+		if (availableWidth > 0 && textWidth > availableWidth)
+		{
+			LOGFONT lf;
+			memset(&lf, 0, sizeof(LOGFONT));
+			CFont* pCurFont = memDC.GetCurrentFont();
+			if (pCurFont != nullptr && pCurFont->GetLogFont(&lf))
+			{
+				int ratio = max(50, min(100, availableWidth * 100 / textWidth));
+				int absH = abs(lf.lfHeight);
+				int newH = max(8, absH * ratio / 100);
+				lf.lfHeight = (lf.lfHeight < 0) ? -newH : newH;
+				titleFont.CreateFontIndirect(&lf);
+				pOldTitleFont = memDC.SelectObject(&titleFont);
+			}
+		}
+	}
+
 	auto drawLabelValueHL = [&](const CString& labelText, const CString& valStr, COLORREF labelColor, COLORREF valueColor, bool highlight) {
 		memDC.SetTextColor(labelColor);
 		CSize ls = memDC.GetTextExtent(labelText);
@@ -825,6 +858,11 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 		drawVolumeMA(_T("MA5:"), volMa5, prevVolMa5, RGB(0, 0, 230));
 		drawVolumeMA(_T("MA10:"), volMa10, prevVolMa10, RGB(0, 166, 235));
 	}
+
+	// 恢复字体与裁剪区域
+	if (pOldTitleFont != nullptr)
+		memDC.SelectObject(pOldTitleFont);
+	memDC.RestoreDC(savedDC);
 }
 
 // ========== 成交量区域正文 ==========

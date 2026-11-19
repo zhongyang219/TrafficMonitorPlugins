@@ -61,12 +61,15 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 	double lowDiff = info.lowPrice - info.currentPrice;
 	CString highSign = highDiff >= 0 ? _T("+") : _T("");
 	CString lowSign = lowDiff >= 0 ? _T("+") : _T("");
-	m_highText.Format(_T("H:%s %s%s"), CCommon::FormatFloat(info.highPrice),
-		highSign.GetString(), CCommon::FormatFloat(highDiff));
-	m_lowText.Format(_T("L:%s %s%s"), CCommon::FormatFloat(info.lowPrice),
-		lowSign.GetString(), CCommon::FormatFloat(lowDiff));
 
-	// 1分钟加权平均净比（来自StockData::secVolumePool），在Update时一次性读取缓存
+	double midPrice = (info.highPrice + info.lowPrice) / 2.0;
+
+	m_highText.Format(_T("H:%s  M:%.3f"), CCommon::FormatFloat(info.highPrice), midPrice);
+	//highSign.GetString(), CCommon::FormatFloat(highDiff));
+	m_lowText.Format(_T("L:%s"), CCommon::FormatFloat(info.lowPrice));
+	//lowSign.GetString(), CCommon::FormatFloat(lowDiff));
+
+// 1分钟加权平均净比（来自StockData::secVolumePool），在Update时一次性读取缓存
 	m_hasNetRatio = false;
 	m_netRatio = 0;
 	auto stockData = g_data.GetStockData(info.code);
@@ -292,4 +295,3 @@ long long MarketOrderBook::GetRemainQueueAt(double price, bool isAskSide) const
 
 	return baseMin + rule.cumVolume - curCum;
 }
-

@@ -88,6 +88,19 @@ private:
 	static void SafeShowWindow(CWnd& wnd, bool show);
 	static void SafeSetButtonStyle(CButton& btn, UINT style);
 
+	// 分时界面分屏：绘制单列图表（走势图+成交量+MACD/指标），左列用5分钟数据、右列用分时数据
+	void DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realtimeData,
+		std::vector<STOCK::TimelinePoint>& fullPoints,
+		const std::vector<STOCK::KLinePoint>* klineData,
+		TechnicalIndicatorModel& indicatorModel,
+		bool& modelLoaded, int& modelDataSize, UIViewMode& modelViewMode,
+		UIViewMode viewMode,
+		int columnX, int columnWidth, int yAxisWidth,
+		int startIndex, int visibleCount,
+		CTimelineChart::HoverState& hover,
+		int headerHeight, int relatedBarHeight, int xAxisLabelHeight, int indexBarHeight,
+		int windowHeight);
+
 	// MACDData/MACDCrossSignal/KDJData/WRData/RSIData 类型别名已移至各模块类
 	// 走势图绘制已移至CTimelineChart
 	// MACD/KDJ/WR/RSI/成交量绘制已移至CIndicatorChart
@@ -129,10 +142,18 @@ private:
 	CButton m_btnTickDetail;     // 成交明细按钮（MX）
 	CFont m_chipPeakFont;        // 筹码峰按钮小字体
 	std::wstring m_stock_id;
-	UIViewMode m_viewMode{ UI_VIEW_MIN5_KLINE };  // 当前界面视图模式
+	UIViewMode m_viewMode{ defualt_view_mode };  // 当前界面视图模式
 	TechnicalIndicatorModel m_indicatorModel;  // 技术指标数据模型（数据与视图分离，渲染层只读缓存序列）
 	int m_lastIndicatorDataSize{ -1 };         // 上次刷新指标模型时的序列长度
-	UIViewMode m_lastIndicatorViewMode{ UI_VIEW_MIN5_KLINE };
+	UIViewMode m_lastIndicatorViewMode{ defualt_view_mode };
+	// 分时界面分屏左侧（5分钟数据）技术指标缓存
+	TechnicalIndicatorModel m_min5SplitModel;
+	bool m_min5SplitModelLoaded{ false };
+	int m_min5SplitModelDataSize{ -1 };
+	UIViewMode m_min5SplitModelViewMode{ UI_VIEW_MIN5_KLINE };
+	// 分屏时鼠标悬停/拖动的列：0=左列(5分钟) 1=右列(分时) -1=无
+	int m_hoveredHalf{ -1 };
+	int m_dragHalf{ 1 };
 	// 右键切换：从K线模式切到分时前的界面模式，再右键切回用
 	UIViewMode m_prevKLineViewMode{ UI_VIEW_OVERVIEW };  // UI_VIEW_OVERVIEW表示无来源记录
 	bool m_indicatorLoaded{ false };

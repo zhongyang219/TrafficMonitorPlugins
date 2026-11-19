@@ -957,7 +957,7 @@ void CTimelineChart::DrawTimelineHoverOverlay(CDC& memDC, const TimelineDrawCont
 	memDC.MoveTo(0, dotY);
 	memDC.LineTo(ctx.chartWidth, dotY);
 
-	int yAxisW = g_data.RDPI(50);
+	int yAxisW = g_data.RDPI(44);
 	CPoint origOrg = memDC.GetViewportOrg();
 	memDC.OffsetViewportOrg(-yAxisW, 0);
 

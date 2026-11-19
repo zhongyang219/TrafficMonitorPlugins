@@ -11,6 +11,8 @@
 #include <iomanip>
 #include <sstream>
 
+UIViewMode defualt_view_mode = UI_VIEW_TIMELINE;
+
 // 红绿颜色分3档，由浅到深
 static const COLORREF AVG_RED_COLORS[] = {
 	RGB(255, 13, 0),    // 浅红
