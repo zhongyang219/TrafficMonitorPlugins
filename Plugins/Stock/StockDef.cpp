@@ -274,7 +274,22 @@ void STOCK::StockData::SaveOrderBookSnapshotWatched(
 RegResult STOCK::StockData::CalTimeLineTrend()
 {
 	// 直接使用priceHistory（每次行情更新时塞入的最新价格序列）
+	std::lock_guard<std::mutex> lock(PriceHistoryMutex());
 	return CSignalAnalyzer::CalcLinearReg(priceHistory, 6, true);
+}
+
+bool STOCK::StockData::GetRecentChangePct(int lookback, double& pctChange)
+{
+	std::lock_guard<std::mutex> lock(PriceHistoryMutex());
+	const int n = static_cast<int>(priceHistory.size());
+	if (lookback < 2 || n < lookback)
+		return false;
+	const double first = priceHistory[n - lookback];
+	const double last = priceHistory[n - 1];
+	if (first <= 0.0)
+		return false;
+	pctChange = (last - first) / first * 100.0;
+	return true;
 }
 
 void STOCK::StockMarket::LoadInnerOuterData(std::string data)

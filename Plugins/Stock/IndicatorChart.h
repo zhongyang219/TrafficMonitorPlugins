@@ -89,7 +89,7 @@ public:
 
 	// 绘制X轴固定时间标签（labelY由调用方指定；隔天标签useCrossDayColor变蓝，仅5/30分钟K线模式生效）
 	void DrawTimeLabelsAt(CDC& memDC, const std::vector<STOCK::TimelinePoint>& timelinePoint,
-		int xAxisWidth, int labelY, int xAxisPts = 0);
+		int xAxisWidth, int labelY, int xAxisPts = 0, int labelCount = 7);
 
 	// 在DIF线极值点（最高/最低）绘制圆点并标注H/L（红H/绿L）
 	void DrawDifExtremeMark(CDC& memDC, int markX, int markY, bool isHigh);

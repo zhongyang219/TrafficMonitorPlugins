@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <set>
 #include <cmath>
+#include <mutex>
 #include "MarketOrderBook.h"
 
 // 线性回归结果（基础数据结构，供CSignalAnalyzer/CDataManager等使用）
@@ -46,6 +47,14 @@ namespace STOCK
 	// 金额
 	using Amount = double;
 	using TimePoint = std::string;
+
+	// priceHistory 保护锁：抓取线程写入，UI/告警线程读取
+	// StockData 需要保持可拷贝（某些路径按值复制），所以锁不放进类里，用共享的全局锁
+	inline std::mutex& PriceHistoryMutex()
+	{
+		static std::mutex m;
+		return m;
+	}
 
 	// 买卖盘信息
 	struct OrderLevel
@@ -711,13 +720,17 @@ namespace STOCK
 		{
 			if (price <= 0)
 				return;
+			std::lock_guard<std::mutex> lock(PriceHistoryMutex());
 			priceHistory.push_back(price);
 			if (priceHistory.size() > PRICE_HISTORY_MAX)
 				priceHistory.erase(priceHistory.begin());
 			lastHistoryPrice = price;
 		}
 
-		RegResult CalTimeLineTrend();
+		RegResult CalTimeLineTrend();       // 最近6点（约12秒），状态栏箭头与关联股票统计共用
+
+		// 最近 lookback 个点的累计涨跌幅（百分比），数据不足返回 false
+		bool GetRecentChangePct(int lookback, double& pctChange);
 
 		void clearTimelinePoint()
 		{

@@ -1,4 +1,4 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "OrderBookPanel.h"
 #include "ChartColors.h"
 #include "Common.h"
@@ -71,17 +71,14 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	m_layoutValid = true;
 
 	// 行较密，整体使用紧凑字体，避免S5-B5/明细/净流入各行文字相互挤压
+	// 注意：不能继承内存DC当前字体再改lfHeight——其默认字体是System点阵字体，
+	// 尺寸固定，改lfHeight不会变小；必须显式创建可缩放字体（微软雅黑）。
 	CFont* oldDrawFont = memDC.GetCurrentFont();
-	LOGFONT dlf;
-	oldDrawFont->GetLogFont(&dlf);
-	{
-		int absH = abs(dlf.lfHeight);
-		int idealH = max(8, static_cast<int>(rowHeight * 0.82));
-		idealH = min(absH, idealH);
-		dlf.lfHeight = (dlf.lfHeight < 0) ? -idealH : idealH;
-	}
+	const int compactH = max(6, static_cast<int>(rowHeight * 0.82));
 	CFont drawCompactFont;
-	drawCompactFont.CreateFontIndirect(&dlf);
+	drawCompactFont.CreateFont(-compactH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
 	memDC.SelectObject(&drawCompactFont);
 
 	// 数据模型未就绪时仅绘制背景
@@ -346,17 +343,13 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 	const int rowH = max(1, contentH / 22);
 	CPen* oldPen = memDC.GetCurrentPen();
 
+	// 明细行同样使用可缩放字体（不能继承内存DC的System点阵字体，其尺寸固定无法缩小）
 	CFont* oldTickFont = memDC.GetCurrentFont();
-	LOGFONT lf;
-	oldTickFont->GetLogFont(&lf);
-	{
-		int absH = abs(lf.lfHeight);
-		int idealH = max(8, static_cast<int>(rowH * 0.85));
-		idealH = min(absH, idealH);
-		lf.lfHeight = (lf.lfHeight < 0) ? -idealH : idealH;
-	}
+	const int tickCompactH = max(6, static_cast<int>(rowH * 0.425));
 	CFont tickSmallFont;
-	tickSmallFont.CreateFontIndirect(&lf);
+	tickSmallFont.CreateFont(-tickCompactH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+		DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
 	memDC.SelectObject(&tickSmallFont);
 
 	// 顶部汇总行

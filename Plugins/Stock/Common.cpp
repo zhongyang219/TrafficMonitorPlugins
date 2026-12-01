@@ -13,6 +13,8 @@
 
 UIViewMode defualt_view_mode = UI_VIEW_TIMELINE;
 
+const int priceWidth = 33;   //价格栏宽度
+
 // 红绿颜色分3档，由浅到深
 static const COLORREF AVG_RED_COLORS[] = {
 	RGB(255, 13, 0),    // 浅红
@@ -398,9 +400,9 @@ bool CCommon::IsMarketSession()
 	int minutes = now.wHour * 60 + now.wMinute;
 	if (minutes < 9 * 60 + 15)          // 9:30之前
 		return false;
-	if (minutes > 11 * 60 + 30 && minutes < 12 * 60 + 55)  // 11:30-12:55午休
+	if (minutes > (11 * 60 + 30) && minutes < (12 * 60 + 55))  // 11:30-12:55午休
 		return false;
-	if (minutes > 16 * 60)              // 15:00之后
+	if (minutes > (16 * 60 + 10))              // 15:00之后
 		return false;
 	return true;
 }

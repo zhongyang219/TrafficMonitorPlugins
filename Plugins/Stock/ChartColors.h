@@ -1,6 +1,8 @@
 #pragma once
 
 #include <afxwin.h>
+#include <algorithm>
+#include <cmath>
 
 // 图表绘制共享颜色常量
 // 注：这些颜色宏在各图表模块（CStockListPanel/COrderBookPanel/CChartPrice 等）间共享
@@ -21,14 +23,90 @@
 #define COLOR_GREEN_AVG2          RGB(0, 166, 235)    // 2年均线
 #define COLOR_GREEN_AVG3          RGB(169, 102, 186)  // 3年均线
 #define COLOR_LIGHT_BLUE          RGB(210, 235, 255)  // 淡蓝色背景
-#define COLOR_LIGHT_GREEN         RGB(210, 245, 210)  // 淡绿色背景
-#define COLOR_LIGHT_RED_BG        RGB(255, 228, 225)  // MACD图DIF上行区间浅红背景
+#define COLOR_LIGHT_GREEN         RGB(135, 255, 102)  // 淡绿色背景//RGB(210, 245, 210)  // 淡绿色背景
+#define COLOR_LIGHT_RED_BG        RGB(254, 219, 205)  // MACD图DIF上行区间浅红背景
+#define COLOR_LIGHT_GREEN_BG      RGB(208, 254, 218)  // 分时图昨收下方浅绿背景
 #define COLOR_GOLDEN              RGB(200, 150, 0)    // 黄金色
 #define COLOR_DARK_ORANGE         RGB(199, 110, 0)    // 暗橙色
 #define COLOR_MACD_SUB            RGB(180, 180, 180)  // MACD辅助线浅灰色
 
 // 涨幅/盈亏背景颜色
+#define COLOR_BG_LIGHT_RED        RGB(255, 146, 102)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
 #define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
-#define COLOR_BG_GREEN            RGB(60, 160, 70)    // <= -5% 绿色背景
-#define COLOR_BG_DARK_GREEN       RGB(20, 100, 40)    // <= -10% 墨绿色背景
+#define COLOR_BG_GREEN            RGB(21, 101, 0)    // <= -5% 绿色背景
+#define COLOR_BG_DARK_GREEN       RGB(6, 50, 8)    // <= -10% 墨绿色背景
+
+// 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
+// sampleText 为将要绘制的完整文本，用于测量所需宽高；success 返回是否已创建缩放字体。
+// scalePercent 为基准缩放比例（如分屏标题固定缩小为75）；调用方负责 SelectObject 与恢复原字体。
+inline bool CreateFittedTitleFont(CDC& dc, const CString& sampleText, int availableWidth, int availableHeight,
+	CFont& outFont, int minFontHeight = 8, int scalePercent = 100)
+{
+	if (availableWidth <= 0 || availableHeight <= 0)
+		return false;
+
+	CSize textSize = dc.GetTextExtent(sampleText);
+	int textWidth = static_cast<int>(textSize.cx);
+	int textHeight = static_cast<int>(textSize.cy);
+	if (textWidth <= 0 || textHeight <= 0)
+		return false;
+
+	// 允许 >100（放大），同时受可用宽度/高度限制
+	int ratio = (std::max)(10, scalePercent);
+	if (textWidth > availableWidth)
+		ratio = (std::min)(ratio, (std::max)(10, availableWidth * 100 / textWidth));
+	if (textHeight > availableHeight)
+		ratio = (std::min)(ratio, (std::max)(10, availableHeight * 100 / textHeight));
+	if (ratio == 100)
+		return false;   // 与当前字体一致，无需缩放
+
+	// 注意：内存DC默认的 System 是光栅字体，只能固定字号，改了 lfHeight 也不会生效，
+	// 因此统一改用 TrueType 字体（微软雅黑）按目标像素高度创建，并实测校准。
+	auto createFont = [&outFont](int pixelHeight) {
+		LOGFONT lf;
+		memset(&lf, 0, sizeof(lf));
+		lf.lfHeight = -pixelHeight;
+		lf.lfWeight = FW_NORMAL;
+		lf.lfCharSet = DEFAULT_CHARSET;
+		lf.lfQuality = CLEARTYPE_QUALITY;
+		lf.lfPitchAndFamily = DEFAULT_PITCH | FF_SWISS;
+		wcscpy_s(lf.lfFaceName, L"Microsoft YaHei");
+		return outFont.CreateFontIndirect(&lf) != FALSE;
+		};
+
+	// 目标渲染高度：按比例缩小，但保证不低于 floorPx，避免字体过小看不到
+	int floorPx = (std::max)(9, minFontHeight);
+	int desiredCy = (std::max)(floorPx, textHeight * ratio / 100);
+
+	// 迭代创建并实测渲染高度，直到不超过目标高度（最多3次，尺寸不会无限缩小）
+	int pixelHeight = desiredCy;
+	for (int attempt = 0; attempt < 3; attempt++)
+	{
+		if (!createFont(pixelHeight))
+			return false;
+		CFont* oldFont = dc.SelectObject(&outFont);
+		CSize fittedSize = dc.GetTextExtent(sampleText);
+		dc.SelectObject(oldFont);
+		int fittedCy = static_cast<int>(fittedSize.cy);
+		if (fittedCy <= desiredCy || fittedCy <= 0)
+			break;
+		int nextHeight = (std::max)(floorPx, pixelHeight * desiredCy / fittedCy);
+		if (nextHeight >= pixelHeight)
+			break;
+		outFont.DeleteObject();
+		pixelHeight = nextHeight;
+	}
+	return true;
+}
+
+// 字体缩放百分比（相对内存DC默认字体，100=不缩放，>100 放大）；两者相互独立，可分别调整
+constexpr int MAIN_HEADER_FONT_SCALE = 95;   // 主标题栏
+constexpr int AXIS_LABEL_FONT_SCALE = 92;    // 坐标轴刻度标签（左侧价格/成交量）
+
+// 创建按比例缩小后的界面字体（用于价格/成交量刻度标签等），scalePercent 为百分比
+// 说明：内存DC默认的 System 是光栅字体，无法缩放到任意字号，因此统一改用 TrueType 字体
+inline bool CreateScaledUiFont(CDC& dc, CFont& outFont, int scalePercent = AXIS_LABEL_FONT_SCALE)
+{
+	return CreateFittedTitleFont(dc, _T("0123456789"), 100000, 100000, outFont, 9, scalePercent);
+}

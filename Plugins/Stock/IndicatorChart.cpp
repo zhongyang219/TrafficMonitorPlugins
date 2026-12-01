@@ -1,4 +1,4 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "IndicatorChart.h"
 #include "TimelineChart.h"
 #include "ChartColors.h"
@@ -68,20 +68,19 @@ void DrawDayColoredVLines(CDC& memDC, const std::vector<STOCK::TimelinePoint>& t
 
 	const int numVLines = 6;
 	const int slots = (xAxisPoints > 0) ? xAxisPoints : totalPts;
-	const DayColorCtx dayCtx = CalcDayColorCtx(timelinePoint);
-	CPen blackGridPen(PS_DOT, 1, COLOR_BLACK);
 	for (int i = 0; i <= numVLines; i++)
 	{
 		int idx = totalPts * i / numVLines;
 		if (idx >= totalPts) idx = totalPts - 1;
 		// 对齐柱中心：槽宽 = chartWidth/slots，中心 = (idx+0.5)*槽宽
+		// 历史K线不再使用突出的黑色竖线，统一使用调用方的灰色网格笔
 		int xPos = static_cast<int>(chartWidth / static_cast<float>(slots) * (static_cast<float>(idx) + 0.5f));
 		if (xPos < 0) xPos = 0;
-		memDC.SelectObject(IsBlueDayAt(timelinePoint, idx, dayCtx) ? &blackGridPen : &grayPen);
+		memDC.SelectObject(&grayPen);
 		memDC.MoveTo(xPos, top);
 		memDC.LineTo(xPos, top + height);
 	}
-	// 还原为调用方画笔，避免局部黑笔析构时仍被选入DC
+	// 还原为调用方画笔
 	memDC.SelectObject(&grayPen);
 }
 
@@ -714,7 +713,7 @@ void CIndicatorChart::DrawMACDChart(CDC& memDC, int x, int y, int width, int hei
 	markGeom.drawArrow = [&](int i, int markX, int /*markY*/, bool isGolden) {
 		bool aboveZero = (macdData[startIndex + i].dif >= 0);
 		DrawCrossArrow2(memDC, markX, aboveZero ? y : (y + height), dotRadius, isGolden, aboveZero);
-	};
+		};
 	DrawCrossSignalMarks(memDC, crossSignals, startIndex, totalPts, markGeom);
 }
 
@@ -739,7 +738,7 @@ void CIndicatorChart::DrawVolumeChartArea(CDC& memDC, const TimelineDrawContext&
 	{
 		// 时间标签：柱中心对齐，5/30分钟隔天交替黑色（公共函数DrawTimeLabelsAt）
 		DrawTimeLabelsAt(memDC, *ctx.timelinePoint, ctx.chartWidth,
-			chartTop + chartHeight + g_data.RDPI(2), ctx.xAxisPoints);
+			chartTop + chartHeight + g_data.RDPI(2), ctx.xAxisPoints, ctx.xAxisLabelCount);
 	}
 }
 
@@ -784,7 +783,7 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 	int centerY = areaTop + titleH / 2;
 	const COLORREF hoverBgColor = RGB(200, 220, 255);
 
-	// 分屏时单列宽度较窄：按可用宽度自动缩小标题栏字体，并裁剪到图区内，避免文字超出列宽
+	// 分屏时单列宽度较窄：按可用宽高自动缩小标题栏字体，并裁剪到图区内，避免文字超出范围
 	int savedDC = memDC.SaveDC();
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFont;
@@ -793,23 +792,9 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 		CString sampleText = _T("分量:") + perVolStr + _T("分额:") + perAmtStr;
 		if (hover.viewMode == UI_VIEW_MIN5_KLINE)
 			sampleText += _T("MA5:") + formatVolumeMA(volMa5) + _T("MA10:") + formatVolumeMA(volMa10);
-		int availableWidth = ctx.chartWidth - g_data.RDPI(4);
-		int textWidth = memDC.GetTextExtent(sampleText).cx + g_data.RDPI(4) * 4;
-		if (availableWidth > 0 && textWidth > availableWidth)
-		{
-			LOGFONT lf;
-			memset(&lf, 0, sizeof(LOGFONT));
-			CFont* pCurFont = memDC.GetCurrentFont();
-			if (pCurFont != nullptr && pCurFont->GetLogFont(&lf))
-			{
-				int ratio = max(50, min(100, availableWidth * 100 / textWidth));
-				int absH = abs(lf.lfHeight);
-				int newH = max(8, absH * ratio / 100);
-				lf.lfHeight = (lf.lfHeight < 0) ? -newH : newH;
-				titleFont.CreateFontIndirect(&lf);
-				pOldTitleFont = memDC.SelectObject(&titleFont);
-			}
-		}
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont,
+			8, 100))
+			pOldTitleFont = memDC.SelectObject(&titleFont);
 	}
 
 	auto drawLabelValueHL = [&](const CString& labelText, const CString& valStr, COLORREF labelColor, COLORREF valueColor, bool highlight) {
@@ -950,6 +935,11 @@ void CIndicatorChart::DrawVolumeGrid(CDC& memDC, const TimelineDrawContext& ctx,
 			CPen dotPen(PS_DOT, 1, COLOR_GRAY_MIDDLE);
 			memDC.SelectObject(&dotPen);
 			memDC.SetTextColor(COLOR_GRAY_TEXT);
+			// 左侧成交量刻度标签统一缩小 1/15
+			int labelSavedDC = memDC.SaveDC();
+			CFont labelFont;
+			if (CreateScaledUiFont(memDC, labelFont, AXIS_LABEL_FONT_SCALE))
+				memDC.SelectObject(&labelFont);
 			for (int i = 1; i <= 2; i++)
 			{
 				int yPos = chartTop + chartHeight * i / 3;
@@ -960,6 +950,7 @@ void CIndicatorChart::DrawVolumeGrid(CDC& memDC, const TimelineDrawContext& ctx,
 				CSize labelSize = memDC.GetTextExtent(volLabel);
 				memDC.TextOut(-labelSize.cx - g_data.RDPI(3), yPos - labelSize.cy / 2, volLabel);
 			}
+			memDC.RestoreDC(labelSavedDC);
 			memDC.SelectObject(&pGrid);
 		}
 	}
@@ -1048,6 +1039,17 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 	else if (ctx.indicatorModel)
 		ctx.indicatorModel->GetLastMACD(difVal, deaVal);
 
+	// 标题栏字体按可用宽高自适应，并裁剪到标题栏范围内，避免窄列下文字超出范围
+	int titleSavedDC = memDC.SaveDC();
+	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
+	CFont titleFitFont;
+	{
+		CString sampleText = _T("DIF:") + formatMACDValue(difVal) + _T("DEA:") + formatMACDValue(deaVal);
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
+			8, 100))
+			memDC.SelectObject(&titleFitFont);
+	}
+
 	drawLabel(_T("DIF:"), COLOR_DARK_ORANGE);
 	drawValue(formatMACDValue(difVal), difVal);
 	drawLabel(_T("DEA:"), COLOR_BLUE_AVG1);
@@ -1059,13 +1061,19 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 		ctx.startIndex, static_cast<int>(macdData.size()),
 		[&macdData](int i) { return macdData[i].valid; });
 	if (trendEndIdx < 0)
+	{
+		memDC.RestoreDC(titleSavedDC);
 		return;
+	}
 
 	// 截取到悬停位置为止的子序列计算趋势
 	std::vector<MACDData> subMacd(macdData.begin(), macdData.begin() + trendEndIdx + 1);
 	auto trend = CStockIndicator::CalcDIFTrend(subMacd, GetTrendLookback(hover.viewMode));
 	if (!trend.valid || trend.slope == 0.0)
+	{
+		memDC.RestoreDC(titleSavedDC);
 		return;
+	}
 
 	// 斜率相对DIF绝对值的占比决定箭头个数
 	double refDif = std::abs(macdData[trendEndIdx].dif);
@@ -1077,6 +1085,7 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 
 	COLORREF arrowColor = (macdData[trendEndIdx].dea >= 0) ? COLOR_RED_UP : COLOR_GREEN_DOWN;
 	DrawTrendArrows(memDC, xPos, centerY, trend.slope > 0, arrowCount, arrowColor);
+	memDC.RestoreDC(titleSavedDC);
 }
 
 // ========== 指标标题栏 ==========
@@ -1371,7 +1380,7 @@ void CIndicatorChart::DrawSectionGridAndTimeLabels(CDC& memDC, const TimelineDra
 	if (drawTimeLabels && totalPts > 0)
 	{
 		DrawTimeLabelsAt(memDC, timelinePoint, ctx.chartWidth,
-			chartTop + chartHeight + g_data.RDPI(2), ctx.xAxisPoints);
+			chartTop + chartHeight + g_data.RDPI(2), ctx.xAxisPoints, ctx.xAxisLabelCount);
 	}
 }
 
@@ -1393,22 +1402,23 @@ void CIndicatorChart::DrawTimeLabels(CDC& memDC, const TimelineDrawContext& ctx)
 {
 	if (!ctx.timelinePoint || ctx.timelinePoint->empty())
 		return;
-	DrawTimeLabelsAt(memDC, *ctx.timelinePoint, ctx.chartWidth, ctx.positionY, ctx.xAxisPoints);
+	DrawTimeLabelsAt(memDC, *ctx.timelinePoint, ctx.chartWidth, ctx.positionY, ctx.xAxisPoints, ctx.xAxisLabelCount);
 }
 
 void CIndicatorChart::DrawTimeLabelsAt(CDC& memDC, const std::vector<STOCK::TimelinePoint>& timelinePoint,
-	int xAxisWidth, int labelY, int xAxisPts /* = 0 */)
+	int xAxisWidth, int labelY, int xAxisPts /* = 0 */, int labelCount /* = 7 */)
 {
 	const int totalPts = static_cast<int>(timelinePoint.size());
-	const int numVLines = 6;
+	if (labelCount < 1)
+		labelCount = 1;
 	// 标签X坐标对齐柱中心（与K线/鼠标十字线/竖线一致）
 	const int slots = (xAxisPts > 0) ? xAxisPts : totalPts;
 	// 隔天标签交替变色（仅5/30分钟K线模式生效）：绝对天数奇偶决定颜色，最新交易日为蓝
 	const DayColorCtx dayCtx = CalcDayColorCtx(timelinePoint);
 	const COLORREF crossDayColor = COLOR_BLACK;   // 隔天标签颜色
-	for (int i = 0; i <= numVLines; i++)
+	for (int i = 0; i < labelCount; i++)
 	{
-		int idx = totalPts * i / numVLines;
+		int idx = (labelCount == 1) ? (totalPts - 1) : totalPts * i / (labelCount - 1);
 		if (idx >= totalPts) idx = totalPts - 1;
 		int xPos = static_cast<int>(xAxisWidth / static_cast<float>(slots) * (static_cast<float>(idx) + 0.5f));
 		int xPosClamp = max(0, xPos);   // 首标签中心可能为负，钳到0
@@ -1492,7 +1502,7 @@ void CIndicatorChart::DrawTimelineKDJChart(CDC& memDC, int x, int y, int width, 
 	markGeom.markY = [&](int i) { return valueToY(kdjData[startIndex + i].k); };
 	markGeom.drawArrow = [&](int /*i*/, int markX, int markY, bool isGolden) {
 		DrawCrossArrow(memDC, markX, markY, g_data.RDPI(3), isGolden);
-	};
+		};
 	DrawCrossSignalMarks(memDC, crossSignals, startIndex, totalPts, markGeom);
 }
 

@@ -1,4 +1,4 @@
-#include "pch.h"
+﻿#include "pch.h"
 #include "TimelineChart.h"
 #include "ChartColors.h"
 #include "Common.h"
@@ -242,6 +242,30 @@ void CTimelineChart::DrawTimelineBackgroundHighlightsForArea(CDC& memDC, const T
 	}
 }
 
+void CTimelineChart::DrawTimelinePrevCloseBackground(CDC& memDC, const TimelineDrawContext& ctx)
+{
+	// 以昨日收盘价为基准，仅对偏离超过 ±2% 的极端区域着色：
+	// 高于昨收+2%的部分浅红，低于昨收-2%的部分浅绿，中间区间保持原背景
+	const STOCK::Price prevClose = ctx.realtimeData.prevClosePrice;
+	if (prevClose <= 0 || ctx.maxPrice <= 0 || ctx.minPrice < 0 || ctx.maxPrice <= ctx.minPrice || ctx.unitY <= 0)
+		return;
+
+	const int chartTop = ctx.priceChartTop;
+	const int chartBottom = chartTop + ctx.priceChartHeight;
+
+	// 上方阈值线（昨收 * 1.02）
+	int upperY = chartBottom - static_cast<int>(round((prevClose * 1.02 - ctx.minPrice) * ctx.unitY));
+	upperY = max(chartTop, min(upperY, chartBottom));
+	if (upperY > chartTop)
+		memDC.FillSolidRect(0, chartTop, ctx.chartWidth, upperY - chartTop, COLOR_LIGHT_RED_BG);
+
+	// 下方阈值线（昨收 * 0.98）
+	int lowerY = chartBottom - static_cast<int>(round((prevClose * 0.98 - ctx.minPrice) * ctx.unitY));
+	lowerY = max(chartTop, min(lowerY, chartBottom));
+	if (lowerY < chartBottom)
+		memDC.FillSolidRect(0, lowerY, ctx.chartWidth, chartBottom - lowerY, COLOR_LIGHT_GREEN_BG);
+}
+
 void CTimelineChart::DrawTimelineGridLines(CDC& memDC, const TimelineDrawContext& ctx)
 {
 	CPen pGrid(PS_DOT, 1, COLOR_GRAY_GRID);
@@ -289,6 +313,12 @@ void CTimelineChart::DrawTimelineGridLines(CDC& memDC, const TimelineDrawContext
 
 void CTimelineChart::DrawTimelinePriceLabels(CDC& memDC, const TimelineDrawContext& ctx)
 {
+	// 刻度标签统一缩小 1/15
+	int labelSavedDC = memDC.SaveDC();
+	CFont priceLabelFont;
+	if (CreateScaledUiFont(memDC, priceLabelFont, AXIS_LABEL_FONT_SCALE))
+		memDC.SelectObject(&priceLabelFont);
+
 	if (ctx.maxPrice > 0 && ctx.minPrice >= 0 && ctx.maxPrice > ctx.minPrice && ctx.niceStep > 0)
 	{
 		int oldBkMode = memDC.SetBkMode(TRANSPARENT);
@@ -324,6 +354,7 @@ void CTimelineChart::DrawTimelinePriceLabels(CDC& memDC, const TimelineDrawConte
 			memDC.TextOut(-prevSize.cx - g_data.RDPI(4), labelY, prevTxt);
 		}
 		memDC.SetBkMode(oldBkMode);
+		memDC.RestoreDC(labelSavedDC);
 		return;
 	}
 
@@ -352,6 +383,7 @@ void CTimelineChart::DrawTimelinePriceLabels(CDC& memDC, const TimelineDrawConte
 	memDC.TextOut(-midSize.cx - g_data.RDPI(4), midY, middleTxt);
 
 	memDC.SetBkMode(oldBkMode);
+	memDC.RestoreDC(labelSavedDC);
 }
 
 void CTimelineChart::DrawTimelineCostAndProfitLines(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
@@ -364,6 +396,9 @@ void CTimelineChart::DrawTimelineCostAndProfitLines(CDC& memDC, const TimelineDr
 void CTimelineChart::DrawTimelineGridAndLines(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
 {
 	//DrawTimelineBackgroundHighlights(memDC, ctx);
+	// 分时模式先铺极端涨跌底色（较昨收涨超20%浅红/跌超20%浅绿），网格与曲线绘制在其上
+	if (hover.viewMode == UI_VIEW_TIMELINE)
+		DrawTimelinePrevCloseBackground(memDC, ctx);
 	DrawTimelineGridLines(memDC, ctx);
 	DrawTimelinePriceLabels(memDC, ctx);
 	DrawTimelineCostAndProfitLines(memDC, ctx, hover);
@@ -957,7 +992,7 @@ void CTimelineChart::DrawTimelineHoverOverlay(CDC& memDC, const TimelineDrawCont
 	memDC.MoveTo(0, dotY);
 	memDC.LineTo(ctx.chartWidth, dotY);
 
-	int yAxisW = g_data.RDPI(44);
+	int yAxisW = g_data.RDPI(priceWidth);
 	CPoint origOrg = memDC.GetViewportOrg();
 	memDC.OffsetViewportOrg(-yAxisW, 0);
 
@@ -1734,10 +1769,134 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 	CRect priceTitleRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	memDC.FillSolidRect(priceTitleRect, RGB(245, 245, 245));
 
+	// 标题栏字体按可用宽高自适应，并裁剪到标题栏范围内，避免窄列下文字超出范围
+	int titleSavedDC = memDC.SaveDC();
+	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
+	CFont titleFitFont;
+	{
+		CString sampleText;
+		if (!hover.timelinePriceTitleTip.IsEmpty())
+			sampleText = hover.timelinePriceTitleTip;
+		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
+			sampleText = _T("现:9999.99");
+		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
+			sampleText = _T("净:9.9999 溢:+99.99%");
+		else if (ctx.priceTitleMode != PriceTitleMode::Default)
+			sampleText = _T("均:9999.99");
+		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
+			sampleText = _T("开:9999.99 收:9999.99");
+		else
+			sampleText = _T("现:9999.99 净:9.9999 溢:+99.99%");
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
+			9, 110))
+			memDC.SelectObject(&titleFitFont);
+	}
+
 	if (!hover.timelinePriceTitleTip.IsEmpty())
 	{
 		memDC.SetTextColor(COLOR_BLACK);
 		memDC.DrawText(hover.timelinePriceTitleTip, priceTitleRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+	}
+	else if (ctx.priceTitleMode != PriceTitleMode::Default)
+	{
+		// 分屏各列标题：标签均为单字，整体右对齐；
+		// 30分钟列显示现价、5分钟列显示均价、分时列依次显示溢价与净值
+		struct TitleItem
+		{
+			CString label;
+			CString value;
+			COLORREF valueColor;
+		};
+		std::vector<TitleItem> items;
+
+		const STOCK::Price prevClose = ctx.realtimeData.prevClosePrice;
+		auto valueColor = [prevClose](STOCK::Price p) -> COLORREF {
+			if (prevClose <= 0) return COLOR_BLACK;
+			if (p > prevClose) return COLOR_RED_UP;
+			if (p < prevClose) return COLOR_GREEN_DOWN;
+			return COLOR_BLACK;
+			};
+
+		// 30分钟/5分钟列：在价格后附加相对开盘价的涨跌幅（+/-xx%）
+		STOCK::Price openPrice = ctx.realtimeData.openPrice;
+		if (openPrice <= 0 && !timelinePoint.empty())
+			openPrice = timelinePoint.front().openPrice;
+		auto pushChangeRate = [&](STOCK::Price basePrice) {
+			if (openPrice <= 0 || basePrice <= 0)
+				return;
+			double diff = static_cast<double>(basePrice) - openPrice;
+			//double rate = (static_cast<double>(basePrice) - openPrice) / openPrice * 100.0;
+			CString rateTxt;
+			if (diff >= 0)
+				rateTxt.Format(_T("+%.3f"), diff);
+			else
+				rateTxt.Format(_T("%.3f"), diff);
+			COLORREF rateColor = diff > 0 ? COLOR_RED_UP : (diff < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
+			items.push_back({ CString(), rateTxt, rateColor });
+			};
+
+		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
+		{
+			STOCK::Price curPrice = ctx.realtimeData.currentPrice;
+			items.push_back({ _T("现:"), CCommon::FormatFloat(curPrice), valueColor(curPrice) });
+			pushChangeRate(curPrice);
+		}
+		else if (ctx.priceTitleMode == PriceTitleMode::AverageOnly || !ctx.realtimeData.IsETF())
+		{
+			bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
+			STOCK::Price avgPrice = isHovering ? hover.hoveredData.averagePrice
+				: (timelinePoint.empty() ? 0 : timelinePoint.back().averagePrice);
+			if (avgPrice <= 0)
+				avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
+			items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
+			if (ctx.priceTitleMode == PriceTitleMode::AverageOnly)
+				pushChangeRate(avgPrice);
+		}
+		else
+		{
+			// 溢价率：正红、负绿
+			double premRate = ctx.realtimeData.iopvPremiumRate;
+			CString premVal;
+			if (premRate >= 0)
+				premVal.Format(_T("+%.2f%%"), premRate);
+			else
+				premVal.Format(_T("%.2f%%"), premRate);
+			COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
+			items.push_back({ _T("溢:"), premVal, premColor });
+
+			// 净值：高于现价红、低于现价绿
+			COLORREF iopvColor = COLOR_BLACK;
+			if (ctx.realtimeData.iopv > ctx.realtimeData.currentPrice)
+				iopvColor = COLOR_RED_UP;
+			else if (ctx.realtimeData.iopv < ctx.realtimeData.currentPrice)
+				iopvColor = COLOR_GREEN_DOWN;
+			CString iopvVal;
+			iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
+			items.push_back({ _T("净:"), iopvVal, iopvColor });
+		}
+
+		// 右对齐绘制
+		const int gap = g_data.RDPI(4);
+		int totalWidth = 0;
+		for (size_t i = 0; i < items.size(); i++)
+		{
+			totalWidth += memDC.GetTextExtent(items[i].label).cx + memDC.GetTextExtent(items[i].value).cx;
+			if (i + 1 < items.size())
+				totalWidth += gap;
+		}
+		int xPos = max(gap, ctx.chartWidth - gap - totalWidth);
+		int centerY = areaTop + titleH / 2;
+		for (const auto& item : items)
+		{
+			memDC.SetTextColor(COLOR_BLACK);
+			CSize ls = memDC.GetTextExtent(item.label);
+			memDC.TextOut(xPos, centerY - ls.cy / 2, item.label);
+			xPos += ls.cx;
+			memDC.SetTextColor(item.valueColor);
+			CSize vs = memDC.GetTextExtent(item.value);
+			memDC.TextOut(xPos, centerY - vs.cy / 2, item.value);
+			xPos += vs.cx + gap;
+		}
 	}
 	else if (hover.viewMode == UI_VIEW_DAY_KLINE && ctx.klineData && !ctx.klineData->empty())
 	{
@@ -2143,6 +2302,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		}
 	}
 
+	memDC.RestoreDC(titleSavedDC);
 	memDC.SetBkMode(oldBkMode);
 
 	TimelineDrawContext tmpCtx = ctx;

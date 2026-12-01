@@ -146,6 +146,19 @@ void Stock::DataRequired()
 	UpdateMacdCalcForAllStocks();
 	// 趋势判定（使用缓存的MACD数据，每30秒判定一次）
 	JudgeMacdTrendForAllStocks();
+
+	// 关联股票方向共识告警：每5秒检查一次所有有关联配置的股票
+	// 不依赖浮动窗口存在；ShowNotifyMessage 走主程序 toast 弹窗
+	constexpr int CONSENSUS_CHECK_INTERVAL = 5;
+	if (cur_time - m_last_consensus_check_time >= CONSENSUS_CHECK_INTERVAL)
+	{
+		m_last_consensus_check_time = cur_time;
+		for (const auto& code : g_data.m_setting_data.m_stock_codes)
+		{
+			if (!g_data.GetRelatedStockCodes(code).empty())
+				CStatusBarPanel::CheckRelatedConsensusAlertForStock(code);
+		}
+	}
 }
 
 ITMPlugin::OptionReturn Stock::ShowOptionsDialog(void* hParent)
@@ -308,6 +321,13 @@ void Stock::SendStockInfoRequest()
 		// 仅执行网络数据获取，不进行任何 UI 交互
 		CStockFetchThread::Instance().FetchRealtimeByHttp(false);
 		});
+}
+
+// 转发主程序告警弹窗
+void Stock::ShowNotifyMessage(const CString& alert_msg)
+{
+	if (m_pMonitor != nullptr)
+		m_pMonitor->ShowNotifyMessage(alert_msg);
 }
 
 void Stock::ShowContextMenu(CWnd* pWnd)

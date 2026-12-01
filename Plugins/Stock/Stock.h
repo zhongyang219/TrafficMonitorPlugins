@@ -52,6 +52,9 @@ public:
 	void SendStockInfoRequest();
 	void ShowContextMenu(CWnd* pWnd);
 
+	// 转发主程序告警弹窗接口（封装 m_pMonitor 的私有访问）
+	void ShowNotifyMessage(const CString& alert_msg);
+
 	void ShowFloatingWnd(void* hWnd, CPoint ptScreen, std::wstring stock_id);
 	void DestroyFloatingWnd();
 	void UpdateKLine();
@@ -85,6 +88,9 @@ private:
 	CFloatingWnd* m_pFloatingWnd;
 
 	ITrafficMonitor* m_pMonitor{};          // 主程序接口指针
+
+	// 关联股票方向共识告警：上次全量检查时间（DataRequired 中节流调用）
+	time_t m_last_consensus_check_time = 0;
 
 	// 价格关注弹窗状态：存储上一次弹窗时的价格
 	std::map<std::wstring, double> m_last_alert_price;

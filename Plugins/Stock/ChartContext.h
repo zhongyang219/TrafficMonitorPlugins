@@ -8,6 +8,14 @@ class TechnicalIndicatorModel;
 // 图表绘制共享上下文结构
 // 从 CFloatingWnd 中提取，供各图表模块（CCallAuctionChart/CChartPrice/...）共享
 
+// 分屏各列价格走势图标题显示模式
+enum class PriceTitleMode {
+	Default,        // 按视图模式默认显示
+	CurrentOnly,    // 仅显示现价
+	AverageOnly,    // 仅显示均价
+	IopvPremium,    // 显示净值与溢价率（非ETF回退为均价）
+};
+
 // 分时图绘制上下文（包含几何坐标、数据指针、MA值等）
 struct TimelineDrawContext {
 	int chartWidth;
@@ -47,4 +55,8 @@ struct TimelineDrawContext {
 	const TechnicalIndicatorModel* indicatorModel{ nullptr };
 	// MACD图内叠加KDJ的J线开关（KDJ按钮点击时由FloatingWnd设置）
 	bool overlayKDJInMacd{ false };
+	// 分屏各列价格标题显示模式
+	PriceTitleMode priceTitleMode{ PriceTitleMode::Default };
+	// X轴时间标签个数（分屏窄列时减少，避免标签挤在一起）
+	int xAxisLabelCount{ 7 };
 };

@@ -45,6 +45,17 @@ struct RelatedStockInfo
 	double ratio{ 0.0 };         // 占比，0~1，用户在关联对话框中手动输入
 };
 
+// 关联股票方向统计快照（每个行情 tick 更新一次，告警与状态栏共用同一份，保证两处数字一致）
+// 常规轨：12 秒窗口（与状态栏箭头同口径）；急涨轨：12 秒内单向变动达标
+struct RelatedConsensusSnapshot
+{
+	int upCount{ 0 };
+	int downCount{ 0 };
+	int totalCount{ 0 };
+	int fastUpCount{ 0 };
+	int fastDownCount{ 0 };
+};
+
 class CDataManager
 {
 private:
@@ -137,6 +148,13 @@ public:
 	RegResult Get1MinAvgTrend(const std::wstring& code);   // 1分钟（最近12个点）
 	RegResult Get5MinAvgTrend(const std::wstring& code);   // 5分钟（全部60个点）
 
+	// 关联股票单只股票的当日涨跌幅区间（最低/最高）
+	RelatedDiffRange GetRelatedDiffRange(const std::wstring& code);
+	void UpdateRelatedDiffRange(const std::wstring& code, double diffPercent);
+
+	// 关联股票方向统计快照（每个行情 tick 在 UpdateRelatedStocksAvgDiff 中刷新）
+	RelatedConsensusSnapshot GetRelatedConsensusSnapshot(const std::wstring& stockId);
+
 	// 交易记录数据库操作
 	bool SaveTradeRecord(const std::wstring& stockCode, const std::wstring& stockName, int tradeType, const std::wstring& time, double price, double amount, double totalAmount, double fee, double total);
 	bool SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp, STOCK::Volume innerVolume, STOCK::Volume outerVolume);
@@ -198,6 +216,16 @@ private:
 
 	// 每个股票的上次写库时间戳（每分钟保存一次，同样不能是函数级static，否则多股票互相干扰）
 	std::map<std::wstring, time_t> m_avg_diff_last_save_time;
+
+	// 关联股票单只股票的当日涨跌幅区间: related_code -> {min, max}
+	std::map<std::wstring, RelatedDiffRange> m_related_diff_range;
+
+	// 关联股票方向统计快照: primary_code -> {up, down, total}，每个行情 tick 刷新
+	std::map<std::wstring, RelatedConsensusSnapshot> m_related_consensus_cache;
+	std::mutex m_related_consensus_mutex;   // 抓取线程写，UI/告警线程读
+
+	// 关联股票涨跌幅区间上次写库时间（每分钟保存一次）
+	time_t m_related_diff_last_save_time = 0;
 
 	// 每日重置跟踪：记录上次更新日期，跨天时标记待重置
 	std::string m_avg_diff_last_date;

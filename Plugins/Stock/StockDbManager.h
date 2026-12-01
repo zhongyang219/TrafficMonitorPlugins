@@ -16,6 +16,13 @@ struct AvgDiffStats
 	double currentVal;
 };
 
+// 关联股票单只股票的当日涨跌幅区间（最低/最高）
+struct RelatedDiffRange
+{
+	double minVal;
+	double maxVal;
+};
+
 // 股票数据库管理类
 // 负责所有 SQLite 数据库的 CRUD 操作，与业务逻辑、UI 解耦。
 // CDataManager 持有其一个实例，并将原数据库方法转发到此。
@@ -137,6 +144,10 @@ public:
 	// 关联股票均幅统计
 	bool SaveAvgDiffStats(const std::wstring& stockCode, double minVal, double maxVal, double currentVal);
 	AvgDiffStats LoadAvgDiffStats(const std::wstring& stockCode);
+
+	// 关联股票单只股票的当日涨跌幅区间
+	bool SaveRelatedDiffRange(const std::wstring& stockCode, double minVal, double maxVal);
+	RelatedDiffRange LoadRelatedDiffRange(const std::wstring& stockCode);
 
 	// 基金净值按分钟缓存
 	bool SaveFundNavCache(const std::wstring& stockCode,

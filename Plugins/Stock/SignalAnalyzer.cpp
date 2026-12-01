@@ -715,12 +715,11 @@ RegResult CSignalAnalyzer::CalcLinearRegFromDeque(const std::deque<double>& win)
 		++idx;
 	}
 
-	const double denom = dn * Sxx;
-	if (std::fabs(denom) < kEps)
+	if (std::fabs(Sxx) < kEps)
 		return result;
 
-	const double numer = dn * Sxy;
-	result.slope = numer / denom;
+	const double numer = Sxy;
+	result.slope = numer / Sxx;
 
 	const double SStotal = dn * Syy - Sy * Sy;
 	if (std::fabs(SStotal) < kEps)
@@ -729,7 +728,7 @@ RegResult CSignalAnalyzer::CalcLinearRegFromDeque(const std::deque<double>& win)
 	}
 	else
 	{
-		const double ssResid = SStotal - (numer * numer) / denom;
+		const double ssResid = SStotal - (numer * numer) / Sxx;
 		result.r2 = 1.0 - ssResid / SStotal;
 
 		// C++11 没有 std::clamp，手动限制R²范围 [0,1]

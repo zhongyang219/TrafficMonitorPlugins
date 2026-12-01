@@ -31,6 +31,37 @@
 #define TIME_LINE_VISIBLE_COUNT_1DAY 30
 #define TIME_LINE_VISIBLE_COUNT_STEP 10
 
+// OnPaint 几何参数（计算一次，传给各子函数）
+struct PaintGeom {
+	int w, h, x, y;
+	bool isIndex;
+	bool isIndexKLine;
+	bool splitTimelineMode;
+	int stockListWidth;
+	int orderBookWidth;
+	int chartWidth;
+	int yAxisWidth;
+	int headerHeight;
+	int xAxisLabelHeight;
+	int singleBarHeight;
+	int relatedBarHeight;
+	int indexBarHeight;
+	int priceChartTop;
+	int priceChartHeight;
+	int macdChartHeight;
+	int kdjChartHeight;
+	int volumeChartHeight;
+};
+
+// OnPaint 数据加载结果
+struct PaintData {
+	STOCK::StockInfo realtimeData;
+	STOCK::ChipDistribution chipData;
+	STOCK::CallAuctionData callAuctionData;
+	std::vector<STOCK::TimelinePoint> timelinePoint;
+	std::vector<STOCK::KLinePoint> klineData;
+};
+
 class CFloatingWnd : public CWnd
 {
 public:
@@ -78,6 +109,15 @@ protected:
 	void SwitchViewMode(UIViewMode viewMode); // 按目标模式切换界面（总览/分时/5分/30分/日K）
 
 private:
+	// OnPaint 子函数：按职责拆分，每个 ≤ 100 行
+	PaintGeom CalcPaintGeom(int w, int h);
+	PaintData LoadPaintData();
+	void PositionUIButtons(const PaintGeom& g);
+	void DrawAuctionView(CDC& memDC, const PaintGeom& g, const PaintData& d);
+	void DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const PaintData& d);
+	void DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const PaintData& d);
+	void DrawStatusBars(CDC& memDC, const PaintGeom& g);
+	void DrawOverviewView(CDC& memDC, int w, int h);
 	void EnsureChipPeakData();
 	void ResetHoverState();           // 重置所有悬停状态
 	void SetTimelineModeDefaults();   // 设置分时模式默认参数
@@ -88,7 +128,7 @@ private:
 	static void SafeShowWindow(CWnd& wnd, bool show);
 	static void SafeSetButtonStyle(CButton& btn, UINT style);
 
-	// 分时界面分屏：绘制单列图表（走势图+成交量+MACD/指标），左列用5分钟数据、右列用分时数据
+	// 分时界面分屏：绘制单列图表（走势图+成交量+MACD/指标），三列依次为30分钟/5分钟/分时
 	void DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realtimeData,
 		std::vector<STOCK::TimelinePoint>& fullPoints,
 		const std::vector<STOCK::KLinePoint>* klineData,
@@ -99,7 +139,7 @@ private:
 		int startIndex, int visibleCount,
 		CTimelineChart::HoverState& hover,
 		int headerHeight, int relatedBarHeight, int xAxisLabelHeight, int indexBarHeight,
-		int windowHeight);
+		int windowHeight, PriceTitleMode titleMode = PriceTitleMode::Default);
 
 	// MACDData/MACDCrossSignal/KDJData/WRData/RSIData 类型别名已移至各模块类
 	// 走势图绘制已移至CTimelineChart
@@ -146,14 +186,18 @@ private:
 	TechnicalIndicatorModel m_indicatorModel;  // 技术指标数据模型（数据与视图分离，渲染层只读缓存序列）
 	int m_lastIndicatorDataSize{ -1 };         // 上次刷新指标模型时的序列长度
 	UIViewMode m_lastIndicatorViewMode{ defualt_view_mode };
-	// 分时界面分屏左侧（5分钟数据）技术指标缓存
-	TechnicalIndicatorModel m_min5SplitModel;
+	// 分时界面分屏各列技术指标缓存
+	TechnicalIndicatorModel m_min30SplitModel;  // 30分钟列
+	bool m_min30SplitModelLoaded{ false };
+	int m_min30SplitModelDataSize{ -1 };
+	UIViewMode m_min30SplitModelViewMode{ UI_VIEW_MIN30_KLINE };
+	TechnicalIndicatorModel m_min5SplitModel;   // 5分钟列
 	bool m_min5SplitModelLoaded{ false };
 	int m_min5SplitModelDataSize{ -1 };
 	UIViewMode m_min5SplitModelViewMode{ UI_VIEW_MIN5_KLINE };
-	// 分屏时鼠标悬停/拖动的列：0=左列(5分钟) 1=右列(分时) -1=无
+	// 分屏时鼠标悬停/拖动的列：0=30分钟列 1=5分钟列 2=分时列 -1=无
 	int m_hoveredHalf{ -1 };
-	int m_dragHalf{ 1 };
+	int m_dragHalf{ 2 };
 	// 右键切换：从K线模式切到分时前的界面模式，再右键切回用
 	UIViewMode m_prevKLineViewMode{ UI_VIEW_OVERVIEW };  // UI_VIEW_OVERVIEW表示无来源记录
 	bool m_indicatorLoaded{ false };

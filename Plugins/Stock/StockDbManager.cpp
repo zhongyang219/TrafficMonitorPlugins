@@ -310,6 +310,19 @@ bool CStockDbManager::Init(const std::wstring& config_path)
 	rc = sqlite3_exec(m_db, avgDiffStatsSql, nullptr, nullptr, &errMsg);
 	if (rc != SQLITE_OK) sqlite3_free(errMsg);
 
+	// 关联股票单只股票的当日涨跌幅区间（最低/最高）
+	const char* relatedDiffRangeSql = "CREATE TABLE IF NOT EXISTS related_diff_range ("
+		"stock_code TEXT NOT NULL,"
+		"trade_date TEXT NOT NULL,"
+		"min_diff REAL NOT NULL,"
+		"max_diff REAL NOT NULL,"
+		"update_time TEXT NOT NULL,"
+		"PRIMARY KEY (stock_code, trade_date)"
+		");";
+	errMsg = nullptr;
+	rc = sqlite3_exec(m_db, relatedDiffRangeSql, nullptr, nullptr, &errMsg);
+	if (rc != SQLITE_OK) sqlite3_free(errMsg);
+
 	// 基金净值按分钟缓存表
 	const char* fundNavSql = "CREATE TABLE IF NOT EXISTS fund_nav_cache ("
 		"stock_code TEXT NOT NULL,"
@@ -1171,6 +1184,53 @@ AvgDiffStats CStockDbManager::LoadAvgDiffStats(const std::wstring& stockCode)
 			result.minVal = sqlite3_column_double(stmt, 0);
 			result.maxVal = sqlite3_column_double(stmt, 1);
 			result.currentVal = sqlite3_column_double(stmt, 2);
+		}
+	}
+	sqlite3_finalize(stmt);
+	return result;
+}
+
+bool CStockDbManager::SaveRelatedDiffRange(const std::wstring& stockCode, double minVal, double maxVal)
+{
+	if (m_db == nullptr) return false;
+
+	std::string code(stockCode.begin(), stockCode.end());
+	std::string dateStr = GetTodayDateString();
+
+	const char* sql = "INSERT OR REPLACE INTO related_diff_range (stock_code, trade_date, min_diff, max_diff, update_time) VALUES (?, ?, ?, ?, ?);";
+	sqlite3_stmt* stmt = nullptr;
+	if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(stmt, 1, code.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 2, dateStr.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_double(stmt, 3, minVal);
+		sqlite3_bind_double(stmt, 4, maxVal);
+		sqlite3_bind_text(stmt, 5, dateStr.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_step(stmt);
+	}
+	sqlite3_finalize(stmt);
+	return true;
+}
+
+RelatedDiffRange CStockDbManager::LoadRelatedDiffRange(const std::wstring& stockCode)
+{
+	RelatedDiffRange result = { 0.0, 0.0 };
+	if (m_db == nullptr) return result;
+
+	std::string code(stockCode.begin(), stockCode.end());
+	std::string today = GetTodayDateString();
+
+	// 只加载当天记录，跨天后自然从空区间重新起算
+	const char* sql = "SELECT min_diff, max_diff FROM related_diff_range WHERE stock_code = ? AND trade_date = ? LIMIT 1;";
+	sqlite3_stmt* stmt = nullptr;
+	if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+	{
+		sqlite3_bind_text(stmt, 1, code.c_str(), -1, SQLITE_TRANSIENT);
+		sqlite3_bind_text(stmt, 2, today.c_str(), -1, SQLITE_TRANSIENT);
+		if (sqlite3_step(stmt) == SQLITE_ROW)
+		{
+			result.minVal = sqlite3_column_double(stmt, 0);
+			result.maxVal = sqlite3_column_double(stmt, 1);
 		}
 	}
 	sqlite3_finalize(stmt);
