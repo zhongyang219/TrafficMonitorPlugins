@@ -52,6 +52,7 @@ namespace HardwareMonitor
         // 为ListBox的SelectedIndexChanged事件添加处理程序
         monitorItemListBox->SelectedIndexChanged += gcnew System::EventHandler(this, &SettingsForm::listBox_SelectedIndexChanged);
         decimalPlaceCombo->SelectedIndexChanged += gcnew EventHandler(this, &SettingsForm::OnDecimalPlaceComboBoxSelectedIndexChanged);
+        unitCombo->Format += gcnew ListControlConvertEventHandler(this, &SettingsForm::FormatUnit);
         monitorItemListBox->DrawItem += gcnew DrawItemEventHandler(this, &SettingsForm::ListBox_DrawItem);
 
         // 为FormClosing事件添加处理程序
@@ -182,7 +183,7 @@ namespace HardwareMonitor
             }
             if (unitCombo->Items->Count > 0)
             {
-                int index = unitCombo->FindString(gcnew String(item_info.unit.c_str()));
+                int index = unitCombo->Items->IndexOf(gcnew String(item_info.unit.c_str()));
                 if (index >= 0)
                     unitCombo->SelectedIndex = index;
                 else
@@ -190,7 +191,8 @@ namespace HardwareMonitor
             }
             //设置超过指定数值时显示通知
             showNotifyCheck->Checked = item_info.show_notify;
-            notifyValueEdit->Value = System::Decimal(item_info.notify_value);
+            const Decimal notify_value(item_info.notify_value);
+            UpdateNotifyUnit(gcnew String(item_info.unit.c_str()), notify_value);
         }
     }
 
@@ -339,7 +341,23 @@ namespace HardwareMonitor
         }
     }
 
-    System::Void SettingsForm::unitCombo_SelectedIndexChanged(System::Object^ sender, System::EventArgs^ e)
+    void SettingsForm::FormatUnit(Object^ sender, ListControlConvertEventArgs^ e)
+    {
+        if (Object::Equals(e->ListItem, L"Auto"))
+            e->Value = MonitorGlobal::Instance()->GetString(L"AutoUnit");
+    }
+
+    void SettingsForm::UpdateNotifyUnit(String^ unit, Decimal value)
+    {
+        const bool auto_unit = unit->Equals("Auto");
+        String^ label = auto_unit ? L"AutoUnitNotifyLabel" : L"NotifyLabel";
+        showNotifyCheck->Text = MonitorGlobal::Instance()->GetString(label);
+        const int maximum = (auto_unit || unit->Equals("KB/s")) ? 1024000 : 1000;
+        notifyValueEdit->Maximum = Decimal(maximum);
+        notifyValueEdit->Value = Decimal::Compare(value, notifyValueEdit->Maximum) <= 0 ? value : notifyValueEdit->Maximum;
+    }
+
+    System::Void SettingsForm::unitCombo_SelectionChangeCommitted(System::Object^ sender, System::EventArgs^ e)
     {
         if (IsSelectionValid())
         {
@@ -348,7 +366,13 @@ namespace HardwareMonitor
             if (index >= 0 && index < unitCombo->Items->Count)
             {
                 String^ unit = unitCombo->Items[index]->ToString();
+                double notify_value = item_info.notify_value;
+                if (item_info.unit == L"MB/s" && unit->Equals("Auto"))
+                    notify_value *= 1024.0;
+                else if (item_info.unit == L"Auto" && unit->Equals("MB/s"))
+                    notify_value /= 1024.0;
                 item_info.unit = Common::StringToStdWstring(unit);
+                UpdateNotifyUnit(unit, Decimal(notify_value));
             }
         }
     }
