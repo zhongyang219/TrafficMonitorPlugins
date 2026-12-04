@@ -23,7 +23,7 @@
 #define COLOR_GREEN_AVG2          RGB(0, 166, 235)    // 2年均线
 #define COLOR_GREEN_AVG3          RGB(169, 102, 186)  // 3年均线
 #define COLOR_LIGHT_BLUE          RGB(210, 235, 255)  // 淡蓝色背景
-#define COLOR_LIGHT_GREEN         RGB(135, 255, 102)  // 淡绿色背景//RGB(210, 245, 210)  // 淡绿色背景
+#define COLOR_LIGHT_GREEN         RGB(102, 255, 146)  // 淡绿色背景//RGB(210, 245, 210)  // 淡绿色背景
 #define COLOR_LIGHT_RED_BG        RGB(254, 219, 205)  // MACD图DIF上行区间浅红背景
 #define COLOR_LIGHT_GREEN_BG      RGB(208, 254, 218)  // 分时图昨收下方浅绿背景
 #define COLOR_GOLDEN              RGB(200, 150, 0)    // 黄金色
@@ -34,7 +34,7 @@
 #define COLOR_BG_LIGHT_RED        RGB(255, 146, 102)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
 #define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
-#define COLOR_BG_GREEN            RGB(21, 101, 0)    // <= -5% 绿色背景
+#define COLOR_BG_GREEN            RGB(0, 153, 43)    // <= -5% 绿色背景
 #define COLOR_BG_DARK_GREEN       RGB(6, 50, 8)    // <= -10% 墨绿色背景
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。

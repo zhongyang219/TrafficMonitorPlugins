@@ -355,7 +355,7 @@ bool CCommon::IsFundCode(const std::wstring& code)
 		return false;
 
 	std::wstring first2 = pureCode.substr(0, 2);
-	const std::vector<std::wstring> fundPrefixes = { L"50", L"51", L"56", L"15", L"16", L"18" };
+	const std::vector<std::wstring> fundPrefixes = { L"50", L"51",L"52", L"56", L"15", L"16", L"18" };
 	for (const auto& prefix : fundPrefixes)
 	{
 		if (first2 == prefix)
@@ -396,7 +396,7 @@ bool CCommon::IsMarketSession()
 	// 周六日休市
 	if (now.wDayOfWeek == 0 || now.wDayOfWeek == 6)
 		return false;
-	// A股交易时间：9:15-11:30, 12：55-15:00
+	// A股交易时间：9:15-11:30, 12：55-16:10
 	int minutes = now.wHour * 60 + now.wMinute;
 	if (minutes < 9 * 60 + 15)          // 9:30之前
 		return false;
@@ -432,7 +432,7 @@ int CCommon::GetTradingMinute(int hour, int minute)
 		return totalMinutes - (9 * 60 + 30);
 	if (totalMinutes < 13 * 60)
 		return -1;  // 午休期间不采样
-	if (totalMinutes <= 15 * 60)
+	if (totalMinutes <= (16 * 60 + 10))
 		return 120 + (totalMinutes - 13 * 60);
 	return -1;
 }

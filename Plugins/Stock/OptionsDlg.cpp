@@ -222,7 +222,7 @@ CString COptionsDlg::GetMarketTypeByCode(const CString& code)
 	{
 		return kSH;
 	}
-	else if (prefix2 == L"51" || prefix2 == L"58")
+	else if (prefix2 == L"51" || prefix2 == L"52" || prefix2 == L"58")
 	{
 		return kSH;
 	}

@@ -7,15 +7,6 @@
 #include <limits>
 #include <cmath>
 
-// 成交量颜色（按实际成交额档位分色）
-const COLORREF VOL_COL_NORMAL_BID = RGB(255, 13, 0);  // 买方正常单·浅红 216, 68, 68
-const COLORREF VOL_COL_BIG_BID = RGB(255, 0, 255);    // 买方大单·深红
-const COLORREF VOL_COL_HUGE_BID = RGB(102, 0, 102);   // 买方超大单·紫
-
-const COLORREF VOL_COL_NORMAL_ASK = RGB(47, 158, 68);  // 卖方正常单·浅绿
-const COLORREF VOL_COL_BIG_ASK = RGB(0, 230, 0);    // 卖方大单·深绿
-const COLORREF VOL_COL_HUGE_ASK = RGB(10, 80, 55);    // 卖方超大单·墨绿
-
 // 静态成员定义
 const COLORREF COrderBookPanel::NET_RATIO_RED_COLORS[] = {
 	RGB(240, 40, 40),   // 0-30
@@ -27,6 +18,30 @@ const COLORREF COrderBookPanel::NET_RATIO_GREEN_COLORS[] = {
 	RGB(50, 180, 50),  // 30~60 中草绿（中多）
 	RGB(20, 130, 40)   // 60以上 深墨绿（强多）
 };
+
+// 量（手）统一格式化：绝对值>=1万折算为"万"并保留2位小数，不足1万原样输出
+static CString FormatVolWan(long long v)
+{
+	CString s;
+	if (std::abs(v) >= 10000)
+		s.Format(_T("%.2f万"), v / 10000.0);
+	else
+		s.Format(_T("%lld"), v);
+	return s;
+}
+
+// 净流入量（手）格式化：带正负号，绝对值>=1万折算为"万"并保留2位小数
+static CString FormatNetLots(long long net)
+{
+	CString s;
+	const TCHAR* sign = net > 0 ? _T("+") : (net < 0 ? _T("-") : _T(""));
+	long long absVal = std::abs(net);
+	if (absVal >= 10000)
+		s.Format(_T("%s%.2f万"), sign, absVal / 10000.0);
+	else
+		s.Format(_T("%s%lld"), sign, absVal);
+	return s;
+}
 
 // ============================================================================
 // 纯渲染层主入口：只读 MarketOrderBook 缓存数据，不做数据查询/计算
@@ -132,10 +147,10 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	// 11: 累计净流入（整日）——直接读模型缓存值
 	DrawNetInflowRow(memDC, lc, 11, L"累计净流入", book.GetCumNetInflow());
 
-	// 12-21: 10行成交明细（最新在下）
+	// 12-21: 10行分钟净流入（最新在下）
 	DrawTickMini(memDC, lc, 12, book);
 
-	// 22: 区间净流入（当前10条明细）——直接读模型缓存值
+	// 22: 区间净流入（近10分钟）——直接读模型缓存值
 	DrawNetInflowRow(memDC, lc, 22, L"区间净流入", book.GetIntervalNetInflow());
 
 	memDC.SelectObject(oldDrawFont);
@@ -237,39 +252,25 @@ void COrderBookPanel::DrawNetInflowRow(CDC& memDC, const LayoutContext& lc, int 
 
 void COrderBookPanel::DrawTickMini(CDC& memDC, const LayoutContext& lc, int startRow, const MarketOrderBook& book)
 {
-	// 直接读模型的明细缓存（最新在前，共20条），盘口面板只用前10条
-	const auto& lines = book.GetTransLines();
-	const int showCount = min(10, static_cast<int>(lines.size()));
+	// 读模型的分钟级净流入缓存（按时间升序，共20分钟），盘口面板只显示最近10分钟
+	const auto& nets = book.GetMinuteNets();
+	const int total = static_cast<int>(nets.size());
+	const int showCount = min(10, total);
 	if (showCount <= 0)
 		return;
 
 	CPen* oldPen = memDC.GetCurrentPen();
 
-	// 最新在下：从最旧往上画，最新落在最后一行
-	for (int i = showCount - 1; i >= 0; --i)
+	// 最新在下：最早的一分钟画在最上方，当前分钟落在最后一行
+	for (int i = 0; i < showCount; ++i)
 	{
-		const auto& t = lines[i];
-		int rowIdx = startRow + (showCount - 1 - i);
+		const auto& m = nets[total - showCount + i];
+		int rowIdx = startRow + i;
 		int y = lc.RowY(rowIdx);
 		int h = lc.RowH(rowIdx);
 
-		bool isSell = (t.buyOrSell == 1);
-		COLORREF lineColor = isSell ? COLOR_GREEN_DOWN : COLOR_RED_UP;
-
-		CString priceStr;
-		priceStr.Format(L"%.3f", t.price);
-		CString timeStr(t.timeKey.c_str());
-		// 原成交量（手数）位置改为显示交易金额（价格×股数）：万以内直接显示数字，超过1万折算为万并保留2位小数
-		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
-		CString valueStr;
-		if (std::abs(turnover) >= 10000.0)
-			valueStr.Format(L"%.2f万", turnover / 10000.0);
-		else
-			valueStr.Format(L"%lld", static_cast<long long>(turnover));
-		const wchar_t* dir = isSell ? L"S" : L"B";
-
 		// 行间分隔线
-		if (rowIdx > startRow)
+		if (i > 0)
 		{
 			CPen sepPen(PS_SOLID, 1, RGB(240, 240, 240));
 			memDC.SelectObject(&sepPen);
@@ -280,41 +281,23 @@ void COrderBookPanel::DrawTickMini(CDC& memDC, const LayoutContext& lc, int star
 
 		int textY = y + max(0, (h - memDC.GetTextExtent(L"00").cy) / 2);
 
-		// 左侧：时间 价格（中间空一格）
-		CString leftTxt = timeStr + L"    " + priceStr;
-		memDC.SetTextColor(lineColor);
-		memDC.TextOut(lc.textX, textY, leftTxt);
+		// 左侧：分钟时间
+		memDC.SetTextColor(RGB(90, 90, 90));
+		memDC.TextOut(lc.textX, textY, m.timeKey.c_str());
 
-		// 交易金额（原成交量位置）：右对齐，紧挨 S/B；单独按成交额档位配色
-		int volW = memDC.GetTextExtent(valueStr).cx;
-		int dirW = memDC.GetTextExtent(dir).cx;
-		int sbX = lc.right - dirW - g_data.RDPI(2);
-		int volX = sbX - volW - g_data.RDPI(12);
-		volX = max(volX, lc.textX + memDC.GetTextExtent(leftTxt).cx + g_data.RDPI(8));
-
-		COLORREF volColor;
-		if (turnover >= 500000.0) {          // 超大单 ≥50万
-			volColor = isSell ? VOL_COL_HUGE_ASK : VOL_COL_HUGE_BID;
-			memDC.SetTextColor(RGB(160, 160, 160));
-			memDC.TextOut(volX + 1, textY + 1, valueStr);
-		}
-		else if (turnover >= 200000.0)     // 大单 20万~50万
-			volColor = isSell ? VOL_COL_BIG_ASK : VOL_COL_BIG_BID;
-		else                               // 正常单 <20万
-			volColor = isSell ? VOL_COL_NORMAL_ASK : VOL_COL_NORMAL_BID;
-		memDC.SetTextColor(volColor);
-		memDC.TextOut(volX, textY, valueStr);
-
-		// 最右：S/B
-		memDC.SetTextColor(lineColor);
-		memDC.TextOut(sbX, textY, dir);
+		// 右侧：该分钟净流入（主动买手数-主动卖手数）
+		COLORREF color = m.netVol > 0 ? COLOR_RED_UP : (m.netVol < 0 ? COLOR_GREEN_DOWN : RGB(120, 120, 120));
+		CString valTxt = FormatNetLots(m.netVol);
+		memDC.SetTextColor(color);
+		int valW = memDC.GetTextExtent(valTxt).cx;
+		memDC.TextOut(lc.right - valW - g_data.RDPI(2), textY, valTxt);
 	}
 
 	memDC.SelectObject(oldPen);
 }
 
 // ============================================================================
-// 成交明细界面（MX模式）：显示最近20条成交（只读渲染层）
+// 成交明细界面（MX模式）：显示最近20分钟每分钟净流入（只读渲染层）
 // ============================================================================
 void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height, const MarketOrderBook& book)
 {
@@ -333,9 +316,10 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 	// 绘制盘口标题栏背景，避免残留其它模式内容
 	memDC.FillSolidRect(left, headerHeight, right - left, obTitleH, RGB(245, 245, 245));
 
-	// 复用模型同一份20条明细缓存，MX模式全量显示
-	const auto& lines = book.GetTransLines();
-	const int showCount = min(20, static_cast<int>(lines.size()));
+	// 复用模型同一份20分钟净流入缓存，MX模式全量显示
+	const auto& nets = book.GetMinuteNets();
+	const int total = static_cast<int>(nets.size());
+	const int showCount = min(20, total);
 	if (showCount <= 0)
 		return;
 
@@ -345,7 +329,7 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 
 	// 明细行同样使用可缩放字体（不能继承内存DC的System点阵字体，其尺寸固定无法缩小）
 	CFont* oldTickFont = memDC.GetCurrentFont();
-	const int tickCompactH = max(6, static_cast<int>(rowH * 0.425));
+	const int tickCompactH = max(9, static_cast<int>(rowH * 0.8));
 	CFont tickSmallFont;
 	tickSmallFont.CreateFont(-tickCompactH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
 		DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -377,38 +361,14 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 		memDC.SelectObject(oldPen);
 	}
 
-	// 明细区从第二行开始
+	// 分钟净流入区从第二行开始（按时间升序，最新分钟在最下方）
 	int rowY = topOffset + rowH;
-	// 缓存按最新在前，从最旧往上画，最新时间显示在最下方一行
-	for (int i = showCount - 1; i >= 0; --i)
+	for (int i = 0; i < showCount; ++i)
 	{
-		const auto& t = lines[i];
-		const wchar_t* dir = (t.buyOrSell == 1) ? L"S" : L"B";
-		CString priceStr;
-		priceStr.Format(L"%.3f", t.price);
-		CString timeStr(t.timeKey.c_str());
-		// 原成交量（手数）位置改为显示交易金额（价格×股数）：万以内直接显示数字，超过1万折算为万并保留2位小数
-		double turnover = t.price * static_cast<double>(t.vol) * 100.0;
-		CString valueStr;
-		if (std::abs(turnover) >= 10000.0)
-			valueStr.Format(L"%.2f万", turnover / 10000.0);
-		else
-			valueStr.Format(L"%lld", static_cast<long long>(turnover));
-
-		bool isSell = (t.buyOrSell == 1);
-		COLORREF lineColor = isSell ? COLOR_GREEN_DOWN : COLOR_RED_UP;
-
-		COLORREF volColor;
-		if (turnover >= 500000.0) {          // 超大单 ≥50万
-			volColor = isSell ? VOL_COL_HUGE_ASK : VOL_COL_HUGE_BID;
-		}
-		else if (turnover >= 200000.0)     // 大单 20万~50万
-			volColor = isSell ? VOL_COL_BIG_ASK : VOL_COL_BIG_BID;
-		else                               // 正常单 <20万
-			volColor = isSell ? VOL_COL_NORMAL_ASK : VOL_COL_NORMAL_BID;
+		const auto& m = nets[total - showCount + i];
 
 		// 各行底部画分隔线
-		if (i < showCount - 1)
+		if (i > 0)
 		{
 			CPen sepPen(PS_SOLID, 1, RGB(230, 230, 230));
 			memDC.SelectObject(&sepPen);
@@ -419,37 +379,24 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 
 		int textY = rowY + max(0, (rowH - memDC.GetTextExtent(L"00").cy) / 2);
 
-		// 左侧：时间 价格（中间空4格）
-		CString leftTxt;
-		leftTxt = timeStr + L"    " + priceStr;
-		memDC.SetTextColor(lineColor);
-		memDC.TextOut(textX, textY, leftTxt);
+		// 左侧：分钟时间
+		memDC.SetTextColor(RGB(90, 90, 90));
+		memDC.TextOut(textX, textY, m.timeKey.c_str());
 
-		// 交易金额（原成交量位置）：右对齐，紧挨 S/B 左侧
-		int volW = memDC.GetTextExtent(valueStr).cx;
-		int dirW = memDC.GetTextExtent(dir).cx;
-		int sbX = right - dirW - g_data.RDPI(2);
-		int volX = sbX - volW - g_data.RDPI(12);
-		volX = max(volX, textX + memDC.GetTextExtent(leftTxt).cx + g_data.RDPI(8));
-
-		if (turnover >= 500000.0) {          // 超大单 ≥50万
-			memDC.SetTextColor(RGB(160, 160, 160));
-			memDC.TextOut(volX + 1, textY + 1, valueStr);
-		}
-		memDC.SetTextColor(volColor);
-		memDC.TextOut(volX, textY, valueStr);
-
-		// 最右：S/B 右对齐
-		memDC.SetTextColor(lineColor);
-		memDC.TextOut(sbX, textY, dir);
+		// 右侧：该分钟净流入（主动买手数-主动卖手数）
+		COLORREF color = m.netVol > 0 ? COLOR_RED_UP : (m.netVol < 0 ? COLOR_GREEN_DOWN : RGB(120, 120, 120));
+		CString valTxt = FormatNetLots(m.netVol);
+		memDC.SetTextColor(color);
+		int valW = memDC.GetTextExtent(valTxt).cx;
+		memDC.TextOut(right - valW - g_data.RDPI(2), textY, valTxt);
 
 		rowY += rowH;
 	}
 
-	// 底部汇总行：区间净流入（当前明细的买卖差，直接读模型缓存值）
+	// 底部汇总行：近20分钟净流入合计（直接读模型缓存值）
 	{
 		int footY = topOffset + 21 * rowH;
-		double netInflow = book.GetIntervalNetInflow();
+		double netInflow = book.GetRecentMinuteNetInflow(20);
 
 		// 分隔线（与汇总行上方）
 		{
@@ -629,7 +576,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 		row.IOPV = book.GetIOPV();
 	}
 	row.strPrice = book.IsETF() ? CCommon::FormatETFPrice(price) : CCommon::FormatFloat(price);
-	row.strVolume.Format(_T(" %lld"), static_cast<long long>(volume));
+	row.strVolume = CString(_T(" ")) + FormatVolWan(volume);
 	row.volumeColor = RGB(163, 255, 172);
 
 	// 累计成交量（卖盘显示主动买成交量，模型缓存值直接读取）
@@ -639,12 +586,12 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 	long long remain = book.GetRemainQueueAt(price, true);
 	if (remain != (std::numeric_limits<long long>::min)())
 	{
-		row.remainVol.Format(_T(" %lld"), remain);
+		row.remainVol = CString(_T(" ")) + FormatVolWan(remain);
 		row.hasRemainQueue = true;
 		// 瞬时变化量改为蓝色负数（-|delta|）；无变化(delta==0)不显示
 		if (delta != 0)
 		{
-			row.diffVol.Format(_T("-%lld"), static_cast<long long>(std::abs(delta)));
+			row.diffVol = CString(_T("-")) + FormatVolWan(std::abs(delta));
 			row.diffVolColor = RGB(0, 0, 255);
 		}
 		// 背景条照常绘制：长度与占比都用累计成交量数据（仅不显示累计数字）
@@ -654,13 +601,13 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 	{
 		if (cumVol.first > 0)
 		{
-			row.sumVol.Format(_T(" %lld"), static_cast<long long>(cumVol.first));
+			row.sumVol = CString(_T(" ")) + FormatVolWan(cumVol.first);
 			row.sumVolRatio = cumVol.second == 0 ? 1 : (double)cumVol.first / row.totalVol;
 			row.sumVolColor = RGB(128, 0, 128);
 		}
 		if (delta != 0)
 		{
-			row.diffVol.Format(_T("%s%lld"), delta > 0 ? _T("+") : _T("-"), static_cast<long long>(std::abs(delta)));
+			row.diffVol = CString(delta > 0 ? _T("+") : _T("-")) + FormatVolWan(std::abs(delta));
 			row.diffVolColor = COLOR_RED_UP;
 		}
 	}
@@ -697,7 +644,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 	}
 
 	row.strPrice = book.IsETF() ? CCommon::FormatETFPrice(price) : CCommon::FormatFloat(price);
-	row.strVolume.Format(_T(" %lld"), static_cast<long long>(volume));
+	row.strVolume = CString(_T(" ")) + FormatVolWan(volume);
 
 	// 累计成交量（买盘显示主动卖成交量，模型缓存值直接读取）
 	auto cumVol = book.GetCumVol(price);
@@ -711,27 +658,27 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 	{
 		if (delta != 0)
 		{
-			row.diffVol.Format(_T("-%lld"), static_cast<long long>(std::abs(delta)));
+			row.diffVol = CString(_T("-")) + FormatVolWan(std::abs(delta));
 			row.diffVolColor = RGB(0, 0, 255);
 		}
 	}
 	else if (delta != 0)
 	{
-		row.diffVol.Format(_T("%s%lld"), delta > 0 ? _T("+") : _T("-"), static_cast<long long>(std::abs(delta)));
+		row.diffVol = CString(delta > 0 ? _T("+") : _T("-")) + FormatVolWan(std::abs(delta));
 		row.diffVolColor = COLOR_GREEN_DOWN;
 	}
 
 	// 该档位存在排队监视规则时：右列改显剩余排队量（独立字段，蓝色）；背景条仍按累计成交量计算
 	if (hasRuleRemain)
 	{
-		row.remainVol.Format(_T(" %lld"), remain);
+		row.remainVol = CString(_T(" ")) + FormatVolWan(remain);
 		row.hasRemainQueue = true;
 		// 背景条照常绘制：占比用累计成交量（仅不显示累计数字）
 		row.sumVolRatio = row.totalVol == 0 ? 0 : (double)cumVol.first / row.totalVol;
 	}
 	else if (cumVol.second > 0)
 	{
-		row.sumVol.Format(_T(" %lld"), static_cast<long long>(cumVol.second));
+		row.sumVol = CString(_T(" ")) + FormatVolWan(cumVol.second);
 		row.sumVolRatio = cumVol.second == 0 ? 1 : (double)cumVol.first / row.totalVol;
 		row.sumVolColor = RGB(0, 100, 0);
 	}

@@ -34,19 +34,19 @@ public:
 		long long activeSellVol{ 0 };  // 主动卖(buyOrSell=1)累计手
 	};
 
-	// 成交明细行（渲染层直接显示，ETF价格已还原）
-	struct TransLine
+	// 分钟级净流入行（渲染层直接显示）
+	struct MinuteNet
 	{
 		std::wstring timeKey;      // 时间 HH:MM
-		double price{ 0.0 };       // 已还原的真实成交价
-		long long vol{ 0 };        // 成交量（手）
-		int buyOrSell{ 0 };        // 1=主动卖，0/2=主动买/中性
+		long long buyVol{ 0 };     // 该分钟主动买入成交量（手）
+		long long sellVol{ 0 };    // 该分钟主动卖出成交量（手）
+		long long netVol{ 0 };     // 净流入（手）= 主动买 - 主动卖
 	};
 
 public:
 	void UpdateFromStockInfo(const STOCK::StockInfo& info);
 
-	// 刷新数据库缓存：各价格档位累计成交量（2秒节流）+ 最近10条明细（3秒节流）
+	// 刷新数据库缓存：各价格档位累计成交量（2秒节流）+ 最近20分钟分钟级净流入（3秒节流）
 	// 并重算累计/区间净流入。渲染层每帧调用即可，内部有节流。
 	void RefreshTransCache();
 
@@ -70,7 +70,7 @@ public:
 
 	// 累计净流入（整日，元）
 	double GetCumNetInflow() const { return m_cumNetInflow; }
-	// 区间净流入（当前明细10条，元）
+	// 区间净流入（近10分钟，股）
 	double GetIntervalNetInflow() const { return m_intervalNetInflow; }
 	// 净比（1分钟加权平均，Update时从StockData::secVolumePool读取并缓存）
 	double GetNetRatio() const { return m_netRatio; }
@@ -82,9 +82,11 @@ public:
 	// 卖一(isAskSide=true)/买一后方累计主动成交量的瞬时变化量（手）
 	long long GetOrderDeltaLots(double price, bool isAskSide) const;
 
-	// 成交明细（最新在前，最多20条，已还原ETF价格）
-	// count: 取前count条（盘口面板用10，MX明细界面用20）
-	const std::vector<TransLine>& GetTransLines() const { return m_transLines; }
+	// 分钟级净流入（按时间升序，最多20分钟，末尾为当前分钟）
+	// 盘口面板取最近10条，MX明细界面取全部20条
+	const std::vector<MinuteNet>& GetMinuteNets() const { return m_minuteNets; }
+	// 近 minutes 分钟累计净流入（股）= Σ每分钟(主动买手数-主动卖手数)×100
+	double GetRecentMinuteNetInflow(int minutes) const;
 
 	// 是否有效（已有行情数据）
 	bool IsValid() const { return m_valid; }
@@ -109,8 +111,10 @@ public:
 private:
 	// 整日累计净流入（元）= Σ(主动买量-主动卖量)×价格×100
 	void CalcCumNetInflow();
-	// 区间净流入（元）= 当前10条明细的买卖差
+	// 区间净流入（股）= 近10分钟的买卖差
 	void CalcIntervalNetInflow();
+	// 重建分钟级净流入缓存（最近20分钟，含当前分钟）
+	void RefreshMinuteNets();
 	// 排队规则成交检查：剩余排队量<0 → 删除内存规则与DB记录（RefreshTransCache 尾部调用）
 	void CheckNegativeRemainRules();
 
@@ -143,10 +147,10 @@ private:
 	std::wstring m_priceCumVolCode;      // 已加载累计成交量的股票代码
 	DWORD m_lastCumVolRefreshTick{ 0 };  // 上次刷新累计成交量的时机(ms)
 
-	// 成交明细缓存（最新在前，最多10条）
-	std::vector<TransLine> m_transLines;
-	std::wstring m_transCode;            // 已加载明细的股票代码
-	DWORD m_lastTransRefreshTick{ 0 };   // 上次刷新明细的时机(ms)
+	// 分钟级净流入缓存（按时间升序，最多20分钟，末尾为当前分钟）
+	std::vector<MinuteNet> m_minuteNets;
+	std::wstring m_minuteCode;           // 已加载分钟净流入的股票代码
+	DWORD m_lastMinuteRefreshTick{ 0 };  // 上次刷新分钟净流入的时机(ms)
 
 	// 剩余排队挂单监视：规则存于 StockData::estimateRuleMap（当日预估记录内存镜像，随DB同步），
 	// 渲染层按当前档位价格+盘别查规则并计算剩余排队；不再保存在本模型中（重启后由启动加载恢复）

@@ -5,6 +5,7 @@
 #include "DataManager.h"
 #include <Stock.h>
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <cmath>
 
@@ -23,11 +24,11 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 	{
 		m_priceCumVolMap.clear();
 		m_priceCumVolPrev.clear();
-		m_transLines.clear();
-		m_transCode.clear();
+		m_minuteNets.clear();
+		m_minuteCode.clear();
 		m_priceCumVolCode.clear();
 		m_lastCumVolRefreshTick = 0;
-		m_lastTransRefreshTick = 0;
+		m_lastMinuteRefreshTick = 0;
 	}
 	m_code = info.code;
 	if (m_code.empty())
@@ -83,7 +84,7 @@ void MarketOrderBook::UpdateFromStockInfo(const STOCK::StockInfo& info)
 
 // 从数据库刷新成交相关缓存（渲染层不再查库，由本函数内部节流）：
 // 1. 各价格档位累计成交量（同一股票2秒节流）
-// 2. 最近10条成交明细（同一股票3秒节流）
+// 2. 最近20分钟分钟级净流入（同一股票3秒节流）
 // 末尾统一重算累计/区间净流入
 void MarketOrderBook::RefreshTransCache()
 {
@@ -123,25 +124,12 @@ void MarketOrderBook::RefreshTransCache()
 		}
 	}
 
-	// ---- 2. 最近10条成交明细（3秒节流）----
-	if (m_code != m_transCode || now - m_lastTransRefreshTick >= 3000)
+	// ---- 2. 最近20分钟分钟级净流入（3秒节流）----
+	if (m_code != m_minuteCode || now - m_lastMinuteRefreshTick >= 3000)
 	{
-		m_transCode = m_code;
-		m_lastTransRefreshTick = now;
-		m_transLines.clear();
-		auto raw = g_data.GetDbManager().LoadLatestTransactions(m_code, 20);
-		for (auto& t : raw)
-		{
-			// ETF 成交价格在DB中被Python放大了10倍，此处除以10还原
-			if (isEtf)
-				t.price = t.price / 10.0;
-			TransLine line;
-			line.timeKey = CCommon::StrToUnicode(t.timeKey.c_str());
-			line.price = t.price;
-			line.vol = t.vol;
-			line.buyOrSell = t.buyOrSell;
-			m_transLines.push_back(std::move(line));
-		}
+		m_minuteCode = m_code;
+		m_lastMinuteRefreshTick = now;
+		RefreshMinuteNets();
 	}
 
 	// 数据变化后统一重算净流入（节流周期内重复调用无开销，仅map遍历）
@@ -149,6 +137,57 @@ void MarketOrderBook::RefreshTransCache()
 	CalcIntervalNetInflow();
 
 	CheckNegativeRemainRules();
+}
+
+// 重建分钟级净流入缓存：取最近20分钟（含当前分钟），每分钟的主动买-主动卖手数
+// 锚点固定取"库中最新有成交的分钟"：盘中即当前分钟；收盘/午休后自动停在14:57/11:30，
+// 不会按墙钟（如17:17、12:30）往前推出一段无数据的空窗口。
+void MarketOrderBook::RefreshMinuteNets()
+{
+	const int kKeepMinutes = 20;
+	m_minuteNets.clear();
+
+	auto summary = g_data.GetDbManager().LoadTickSummary(m_code, CCommon::get_stock_trade_date());
+	if (summary.empty())
+		return;
+
+	// time_key 固定为 "HH:MM"，转为当日分钟数
+	auto keyToMinute = [](const std::string& key) -> int
+		{
+			if (key.size() < 5)
+				return -1;
+			return std::atoi(key.c_str()) * 60 + std::atoi(key.c_str() + 3);
+		};
+
+	int anchor = -1;
+	for (const auto& kv : summary)
+	{
+		int minute = keyToMinute(kv.first);
+		if (minute > anchor)
+			anchor = minute;
+	}
+	if (anchor < 0)
+		return;
+
+	// 按时间升序生成（最早在前，当前分钟在末尾）
+	for (int k = kKeepMinutes - 1; k >= 0; --k)
+	{
+		int minute = anchor - k;
+		if (minute < 0)
+			continue;
+		CStringA key;
+		key.Format("%02d:%02d", minute / 60, minute % 60);
+		MinuteNet item;
+		item.timeKey = CCommon::StrToUnicode(key.GetString());
+		auto it = summary.find(std::string(key.GetString()));
+		if (it != summary.end())
+		{
+			item.buyVol = it->second.buy;
+			item.sellVol = it->second.sell;
+			item.netVol = item.buyVol - item.sellVol;
+		}
+		m_minuteNets.push_back(std::move(item));
+	}
 }
 
 // 排队规则成交检查：剩余排队量变负 → 该单已完全成交，删除内存规则与DB记录
@@ -191,29 +230,34 @@ void MarketOrderBook::CheckNegativeRemainRules()
 	}
 }
 
-// 整日累计净流入（元）= Σ(主动买量-主动卖量)×价格×100
+// 整日累计净流入（）= Σ(主动买量-主动卖量)
 void MarketOrderBook::CalcCumNetInflow()
 {
 	m_cumNetInflow = 0.0;
 	for (const auto& kv : m_priceCumVolMap)
 	{
-		double price = kv.first / 10000.0;   // 由量化key还原真实价格
-		m_cumNetInflow += (kv.second.activeBuyVol - kv.second.activeSellVol) * price * 100.0;
+		//double price = kv.first / 10000.0;   // 由量化key还原真实价格
+		m_cumNetInflow += (kv.second.activeBuyVol - kv.second.activeSellVol) /* price*/;
 	}
 }
 
-// 区间净流入（元）= 当前10条明细的买卖差
+// 区间净流入（）= 近10分钟的买卖差
 void MarketOrderBook::CalcIntervalNetInflow()
 {
-	m_intervalNetInflow = 0.0;
-	for (const auto& t : m_transLines)
-	{
-		double amt = t.price * static_cast<double>(t.vol) * 100.0;   // 元
-		if (t.buyOrSell == 1)      // 主动卖：流出
-			m_intervalNetInflow -= amt;
-		else                       // 主动买/中性：流入
-			m_intervalNetInflow += amt;
-	}
+	m_intervalNetInflow = GetRecentMinuteNetInflow(10);
+}
+
+// 近 minutes 分钟累计净流入（股）= Σ每分钟(主动买手数-主动卖手数)
+double MarketOrderBook::GetRecentMinuteNetInflow(int minutes) const
+{
+	if (minutes <= 0)
+		return 0.0;
+	double sum = 0.0;
+	int total = static_cast<int>(m_minuteNets.size());
+	int start = total > minutes ? total - minutes : 0;
+	for (int i = start; i < total; ++i)
+		sum += m_minuteNets[i].netVol;   // 手
+	return sum;
 }
 
 // 渲染层查表：该价格的主动买,主动卖累计量；price<=0或无记录返回{0,0}

@@ -148,10 +148,10 @@ void CTimelineChart::DrawTimelineHeader(CDC& memDC, const TimelineDrawContext& c
 	if (stockData && stockData->info.is_ok)
 		macdSignal = stockData->macdTrendSignal;
 
-	// 标题文字从最左侧开始显示，右侧避开靠右排布的顶部按钮区（分时/5分/30分/日K/股票列表/放大/X），
+	// 标题文字从最左侧开始显示，右侧避开靠右排布的顶部按钮区（分时/5分/30分/日K/X），
 	// 过长时自动缩小字体（最小50%）
 	const int headerLeftStart = g_data.RDPI(4);
-	const int headerBtnArea = g_data.RDPI(40) * 4 + g_data.RDPI(20) * 3 + g_data.RDPI(2);
+	const int headerBtnArea = g_data.RDPI(40) * 4 + g_data.RDPI(20) + g_data.RDPI(2);
 	const int textMaxWidth = ctx.windowWidth - headerBtnArea - g_data.RDPI(4);
 	CStatusBarPanel::DrawMainHeader(memDC, ctx.realtimeData, ctx.windowWidth, g_data.RDPI(26), headerLeftStart, textMaxWidth);
 	memDC.SetViewportOrg(origOrg);

@@ -84,6 +84,11 @@ public:
 	void DrawVolumeChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight,
 		bool drawTimeLabels, const HoverState& hover);
 
+	// 绘制实时净流入区域（标题栏+0轴居中柱图+网格+时间标签）
+	// 与成交量区域同位置互斥使用，原成交量逻辑保留
+	void DrawNetInflowChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight,
+		bool drawTimeLabels, const HoverState& hover);
+
 	// 绘制X轴固定时间标签（6等分线位置，位置由ctx.positionY决定；独立于指标区域显示开关）
 	void DrawTimeLabels(CDC& memDC, const TimelineDrawContext& ctx);
 
@@ -128,6 +133,17 @@ private:
 
 	// 成交量网格线（含左侧刻度标签与隔天交替竖向虚线）
 	void DrawVolumeGrid(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight);
+
+	// ===== 实时净流入区域（0轴居中，正流入红柱/负流入绿柱） =====
+	// 净流入标题栏：当前/悬停分钟净流入（手）
+	void DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH,
+		const HoverState& hover, const std::vector<long long>& netVols);
+	// 净流入正文：K线式柱体（实体=当前值相对0轴，上下影线=周期内最高/最低净流入）
+	void DrawNetInflowChartBody(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight,
+		const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows);
+	// 净流入网格：0轴中线 + 上下刻度线/左侧标签 + 隔天交替竖向虚线
+	void DrawNetInflowGrid(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight,
+		const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows);
 
 	// 绘制金叉死叉箭头标记（从圆点边缘开始，箭头头+竖线杆）
 	// markX/markY: 标记中心坐标  dotRadius: 圆点半径  isGolden: 金叉true/死叉false

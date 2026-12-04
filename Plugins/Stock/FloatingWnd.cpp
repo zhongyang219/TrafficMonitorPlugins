@@ -473,7 +473,9 @@ void CFloatingWnd::DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const P
 	int origVolTop = priceChartTop + priceChartHeight;
 	int origIndicatorTop = origVolTop + volumeChartHeight;
 	int kdjChartHeightEff = m_showKdjChart ? kdjChartHeight : 0;
-	int macdChartHeightEff = m_showKdjChart ? macdChartHeight : (macdChartHeight + kdjChartHeight);
+	// KDJ隐藏时MACD向下占满剩余区域，与净流入图各占下方一半
+	int macdChartHeightEff = m_showKdjChart ? macdChartHeight
+		: (h - indexBarHeight - g.xAxisLabelHeight - origIndicatorTop);
 	int origKdjTop = origIndicatorTop + macdChartHeightEff;
 	ctx.priceChartTop = origPriceTop + titleH;
 	ctx.priceChartHeight = priceChartHeight - titleH;
@@ -623,7 +625,11 @@ void CFloatingWnd::DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const P
 		volHover.hoveredBarIndex = m_hoveredBarIndex;
 		volHover.viewMode = m_viewMode;
 		volHover.timelineVolumeTitleTip = m_timelineVolumeTitleTip;
-		m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+		// 日K界面仍显示成交量图；分时/5分/30分显示实时净流入图
+		if (m_viewMode == UI_VIEW_DAY_KLINE)
+			m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+		else
+			m_indicatorChart.DrawNetInflowChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
 	}
 	{
 		CIndicatorChart::HoverState macdHover;
@@ -691,9 +697,19 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	else
 	{
 		g.priceChartHeight = chartArea * 2 / 5;
-		g.macdChartHeight = chartArea / 5;
-		g.kdjChartHeight = chartArea / 5;
-		g.volumeChartHeight = chartArea / 5;
+		if (m_showKdjChart)
+		{
+			g.macdChartHeight = chartArea / 5;
+			g.kdjChartHeight = chartArea / 5;
+			g.volumeChartHeight = chartArea / 5;
+		}
+		else
+		{
+			// KDJ隐藏时下方只剩净流入和MACD两幅图，各占价格图下方区域的一半（3/10）
+			g.macdChartHeight = chartArea * 3 / 10;
+			g.kdjChartHeight = 0;
+			g.volumeChartHeight = chartArea * 3 / 10;
+		}
 	}
 	g.priceChartTop = g.headerHeight + g.relatedBarHeight;
 	return g;
@@ -773,16 +789,18 @@ void CFloatingWnd::PositionUIButtons(const PaintGeom& g)
 	const int titleH = g_data.RDPI(16);
 	int origVolTop = g.priceChartTop + g.priceChartHeight;
 	int origIndicatorTop = origVolTop + g.volumeChartHeight;
-	int origKdjTop = origIndicatorTop + g.macdChartHeight;
+	// KDJ隐藏时MACD图会向下占满原KDJ区域：MACD按钮占上半，KDJ按钮占下半
+	int macdEffH = m_showKdjChart ? g.macdChartHeight : (g.macdChartHeight + g.kdjChartHeight);
 	int btnW = g.yAxisWidth - g_data.RDPI(4);
 	int btnX = g.stockListWidth + g_data.RDPI(2);
 	int btnGap = g_data.RDPI(1);
 
 	// MA/BL/MACD 在 MACD 区域
 	int macdAreaTop = origIndicatorTop + titleH;
-	int macdAreaBottom = origKdjTop;
+	int macdAreaBottom = origIndicatorTop + macdEffH;
 	int macdAreaH = max(1, macdAreaBottom - macdAreaTop);
-	int macdBtnH = max(g_data.RDPI(16), (macdAreaH - btnGap * 2) / 3);
+	int macdGroupH = m_showKdjChart ? macdAreaH : max(1, macdAreaH / 2);
+	int macdBtnH = max(g_data.RDPI(16), (macdGroupH - btnGap * 2) / 3);
 	// 分时界面分屏时，图表区左侧的指标按钮会压住30分钟列，全部隐藏
 	bool showChartBtns = !g.splitTimelineMode;
 	SafeSetWindowPos(m_btnMA, btnX, macdAreaTop, btnW, macdBtnH);
@@ -792,9 +810,13 @@ void CFloatingWnd::PositionUIButtons(const PaintGeom& g)
 	SafeShowWindow(m_btnBoll, showChartBtns);
 	SafeShowWindow(m_btnIndicatorMACD, showChartBtns);
 
-	// KDJ/W&R/RSI 在 KDJ 区域
-	int kdjAreaTop = origKdjTop + titleH;
-	int kdjAreaBottom = origKdjTop + g.kdjChartHeight;
+	// KDJ/W&R/RSI：KDJ显示时独占其区域；隐藏时占用MACD区域下半部分
+	int kdjAreaTop = m_showKdjChart
+		? (origIndicatorTop + g.macdChartHeight + titleH)
+		: (macdAreaTop + macdAreaH / 2);
+	int kdjAreaBottom = m_showKdjChart
+		? (origIndicatorTop + g.macdChartHeight + g.kdjChartHeight)
+		: macdAreaBottom;
 	int kdjAreaH = max(1, kdjAreaBottom - kdjAreaTop);
 	int kdjBtnH = max(g_data.RDPI(16), (kdjAreaH - btnGap * 2) / 3);
 	int btn4Y = kdjAreaTop;
@@ -1283,15 +1305,17 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 		priceChartHeight = chartArea * 2 / 5;
 		macdChartHeight = chartArea / 5;
 		kdjChartHeight = chartArea / 5;
-		volumeChartHeight = chartArea / 5;
+		// KDJ隐藏时下方只剩净流入和MACD两幅图，各占下方区域的一半（3/10）
+		volumeChartHeight = m_showKdjChart ? chartArea / 5 : chartArea * 3 / 10;
 	}
 
 	int origPriceTop = headerHeight + relatedBarHeight;
 	int origVolTop = origPriceTop + priceChartHeight;
 	int origIndicatorTop = origVolTop + volumeChartHeight;
-	// KDJ/W&R/RSI图形区域隐藏时区域高度归0，空出的位置由MACD图形向下扩展占用
+	// KDJ/W&R/RSI图形区域隐藏时，MACD向下占满剩余区域，与净流入图各占下方一半
 	int kdjChartHeightEff = m_showKdjChart ? kdjChartHeight : 0;
-	int macdChartHeightEff = m_showKdjChart ? macdChartHeight : (macdChartHeight + kdjChartHeight);
+	int macdChartHeightEff = m_showKdjChart ? macdChartHeight
+		: (windowHeight - indexBarHeight - xAxisLabelHeight - origIndicatorTop);
 	int origKdjTop = origIndicatorTop + macdChartHeightEff;
 
 	TimelineDrawContext ctx;
@@ -1439,7 +1463,11 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 		volHover.hoveredBarIndex = hover.hoveredBarIndex;
 		volHover.viewMode = viewMode;
 		volHover.timelineVolumeTitleTip = hover.timelineVolumeTitleTip;
-		m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+		// 日K界面仍显示成交量图；分时/5分/30分显示实时净流入图
+		if (viewMode == UI_VIEW_DAY_KLINE)
+			m_indicatorChart.DrawVolumeChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
+		else
+			m_indicatorChart.DrawNetInflowChartArea(memDC, ctx, origVolTop, volumeChartHeight, false, volHover);
 	}
 	{
 		CIndicatorChart::HoverState macdHover;
@@ -1601,7 +1629,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			GetClientRect(&clientRect);
 			const int chartArea = clientRect.Height() - headerHeight - relatedBarHeight - xAxisLabelHeight - indexBarHeight;
 			const int priceChartHeight = m_expandedMode ? chartArea * 3 / 5 : chartArea * 2 / 5;
-			const int volumeChartHeight = m_expandedMode ? 0 : chartArea / 5;
+			const int volumeChartHeight = m_expandedMode ? 0 : (m_showKdjChart ? chartArea / 5 : chartArea * 3 / 10);
 			const int macdTitleTop = headerHeight + relatedBarHeight + priceChartHeight + volumeChartHeight;
 
 			// 图表区右边界（分时界面分屏时排除右侧盘口）
@@ -1630,7 +1658,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			GetClientRect(&clientRect);
 			const int chartArea = clientRect.Height() - headerHeight - relatedBarHeight - xAxisLabelHeight - indexBarHeight;
 			const int priceChartHeight = m_expandedMode ? chartArea * 3 / 5 : chartArea * 2 / 5;
-			const int volumeChartHeight = m_expandedMode ? 0 : chartArea / 5;
+			const int volumeChartHeight = m_expandedMode ? 0 : (m_showKdjChart ? chartArea / 5 : chartArea * 3 / 10);
 			const int yAxisTop = headerHeight + relatedBarHeight;
 			const int maBtnTop = yAxisTop + priceChartHeight + volumeChartHeight + titleH;
 

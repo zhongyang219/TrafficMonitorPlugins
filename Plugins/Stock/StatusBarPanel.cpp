@@ -11,6 +11,8 @@
 #include <limits>
 
 /// 绘制标题栏
+/// 标题格式：股票名称:现价 (+涨跌额) 涨跌幅% [MACD信号] [关联指数:现价 涨跌幅%]
+/// ETF 附加大盘指数：513060/520880(恒生科技ETF) → HSHCI恒生科技指数
 void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtimeData, int windowWidth, int headerHeight,
 	int leftStart, int textMaxWidth)
 {
@@ -32,10 +34,26 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 	else
 		diffTxt.Format(_T(" (%.3f) %.2f%% "), diff, diffPercent);
 
-	// MACD趋势信号标签
-	auto segs = CSignalAnalyzer::CalcTrendSegments(realtimeData);
-	CString macdTxt;
-	for (const auto& seg : segs) macdTxt += seg.text;
+	// 关联大盘指数文本（ETF附带对应指数实时行情）
+	// 513060 恒生医疗ETF / 520880 恒生科技ETF → rt_hkHSTECH(恒生科技指数)
+	CString relatedIndexTxt;
+	COLORREF relatedIndexColor = COLOR_GRAY_TEXT;
+	if (realtimeData.code == L"sh513060" || realtimeData.code == L"sh520880")
+	{
+		std::wstring idxCode = L"rt_hkHSHCI";
+		auto indexData = g_data.GetStockData(idxCode);
+		if (indexData && indexData->info.is_ok)
+		{
+			const auto& idx = indexData->info;
+			double idxDiff = idx.GetChangeAmount();
+			double idxPct = idx.GetChangePercent();
+			COLORREF idxColor = idxDiff >= 0 ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+			CString idxPrice = CCommon::FormatFloat(idx.currentPrice);
+			CString idxPctTxt = CCommon::prefixFormat(idxPct);
+			relatedIndexTxt.Format(_T("    HSHCI:%s %s%%"), idxPrice, idxPctTxt);
+			relatedIndexColor = idxColor;
+		}
+	}
 
 	// 文字可用区域：左侧从按钮区之后开始，右侧留出关闭按钮宽度
 	const int rightMargin = g_data.RDPI(24);
@@ -43,16 +61,18 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 		textMaxWidth = max(0, windowWidth - leftStart - rightMargin);
 
 	// 统一使用 TrueType 字体并缩小 1/15，宽度不足时继续自适应缩小（保证不超过标题栏）
-	CSize prefixSize(0, 0), currentSize(0, 0), diffSize(0, 0), macdSize(0, 0);
+	CSize prefixSize(0, 0), currentSize(0, 0), diffSize(0, 0), macdSize(0, 0), relatedIdxSize(0, 0);
 	CFont* pOldFont = nullptr;
 	CFont shrinkFont;
-	CString sampleText = prefixTxt + currentTxt + diffTxt + macdTxt;
-	if (CreateFittedTitleFont(memDC, sampleText, textMaxWidth, headerHeight, shrinkFont, 9, MAIN_HEADER_FONT_SCALE))
+	CString sampleText = prefixTxt + currentTxt + diffTxt + relatedIndexTxt;
+	if (CreateFittedTitleFont(memDC, sampleText, textMaxWidth, headerHeight, shrinkFont, 8, MAIN_HEADER_FONT_SCALE))
 		pOldFont = memDC.SelectObject(&shrinkFont);
 	prefixSize = memDC.GetTextExtent(prefixTxt);
 	currentSize = memDC.GetTextExtent(currentTxt);
 	diffSize = memDC.GetTextExtent(diffTxt);
-	macdSize = memDC.GetTextExtent(macdTxt);
+	//macdSize = memDC.GetTextExtent(macdTxt);
+	if (!relatedIndexTxt.IsEmpty())
+		relatedIdxSize = memDC.GetTextExtent(relatedIndexTxt);
 
 	// 裁剪到标题可用区域，保证极端情况下文字也不越界
 	int textSavedDC = memDC.SaveDC();
@@ -72,17 +92,12 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 	curX += currentSize.cx;
 	memDC.TextOut(curX, centerY - diffSize.cy / 2, diffTxt);
 
-	// 绘制MACD趋势信号
-	int dwrawY = centerY - macdSize.cy / 2;
-	if (!macdTxt.IsEmpty())
+	// 绘制关联大盘指数
+	if (!relatedIndexTxt.IsEmpty())
 	{
 		curX += diffSize.cx;
-		for (const auto& seg : segs)
-		{
-			memDC.SetTextColor(seg.color);
-			memDC.TextOut(curX, dwrawY, seg.text);
-			curX += memDC.GetTextExtent(seg.text).cx;
-		}
+		memDC.SetTextColor(relatedIndexColor);
+		memDC.TextOut(curX, centerY - relatedIdxSize.cy / 2, relatedIndexTxt);
 	}
 
 	// 恢复原字体并结束裁剪，避免缩放字体/裁剪区域泄漏到后续绘制
@@ -304,7 +319,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			// 最低→当前 画红色，当前→最高 画绿色；深浅沿用原有 3/5/10 阈值
 			// 不再有"3%以内无背景"的区间：任何涨跌幅都有背景色
 			// 数字仍只显示当前涨跌幅，不显示最低/最高
-			const int bgPad = g_data.RDPI(3);
+			const int bgPad = g_data.RDPI(2);
 			int bgX = textX - bgPad;
 			int bgW = totalTextW + bgPad * 2;
 			int maxBgW = (colX + colWidth) - bgX;

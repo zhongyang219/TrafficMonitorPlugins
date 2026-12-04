@@ -1525,3 +1525,38 @@ std::map<std::string, STOCK::TickSummary> CStockDbManager::LoadTickSummary(
 	sqlite3_finalize(stmt);
 	return result;
 }
+
+std::vector<STOCK::Transaction> CStockDbManager::LoadTicksInRange(
+	const std::wstring& stockCode, const std::string& tradeDate,
+	const std::string& startKey, const std::string& endKey)
+{
+	std::vector<STOCK::Transaction> result;
+	if (m_db == nullptr) return result;
+
+	// time_key 为 HH:MM，字符串比较即可限定分钟范围；MIN(id) 保留同笔成交的首次写入顺序
+	const char* sql =
+		"SELECT time_key, price, vol, buyorsell, MIN(id) AS first_id "
+		"FROM main.tick_trade "
+		"WHERE trade_date = ? AND code = ? AND time_key >= ? AND time_key <= ? AND buyorsell IN (0,1) "
+		"GROUP BY time_key, price, vol, buyorsell "
+		"ORDER BY first_id;";
+	sqlite3_stmt* stmt = nullptr;
+	if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return result;
+	sqlite3_bind_text(stmt, 1, tradeDate.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text16(stmt, 2, stockCode.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 3, startKey.c_str(), -1, SQLITE_TRANSIENT);
+	sqlite3_bind_text(stmt, 4, endKey.c_str(), -1, SQLITE_TRANSIENT);
+
+	while (sqlite3_step(stmt) == SQLITE_ROW)
+	{
+		STOCK::Transaction item;
+		const unsigned char* timeText = sqlite3_column_text(stmt, 0);
+		item.timeKey = timeText ? reinterpret_cast<const char*>(timeText) : "";
+		item.price = sqlite3_column_double(stmt, 1);
+		item.vol = static_cast<STOCK::Volume>(sqlite3_column_int64(stmt, 2));
+		item.buyOrSell = sqlite3_column_int(stmt, 3);
+		result.push_back(std::move(item));
+	}
+	sqlite3_finalize(stmt);
+	return result;
+}

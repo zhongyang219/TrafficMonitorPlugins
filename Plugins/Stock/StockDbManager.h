@@ -69,6 +69,11 @@ public:
 	//按股票名称和日期统计每分钟的交易记录数量（仅包含主动买/主动卖，排除中性、集合竞价、尾盘定价）
 	std::map<std::string, STOCK::TickSummary> LoadTickSummary(const std::wstring& stockCode, const std::string& tradeDate);
 
+	// 加载指定时间段 [startKey, endKey]（HH:MM，含两端）内的逐笔成交，按首次写入顺序排列。
+	// 用于计算分钟内净流入的运行轨迹（最高/最低/当前值）；按 (time_key,price,vol,buyorsell) 去重防采集端重复INSERT。
+	std::vector<STOCK::Transaction> LoadTicksInRange(const std::wstring& stockCode, const std::string& tradeDate,
+		const std::string& startKey, const std::string& endKey);
+
 	// 内外盘快照
 	bool SaveInnerOuterSnapshot(const std::wstring& stockCode, time_t timestamp,
 		STOCK::Volume innerVolume, STOCK::Volume outerVolume);

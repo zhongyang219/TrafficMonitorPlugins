@@ -742,6 +742,315 @@ void CIndicatorChart::DrawVolumeChartArea(CDC& memDC, const TimelineDrawContext&
 	}
 }
 
+// ========== 实时净流入区域 ==========
+
+// 净流入文本（手）：带正负号，>=1万折算为万并保留2位小数
+static CString FormatNetVolumeText(long long net)
+{
+	CString str;
+	const TCHAR* sign = net > 0 ? _T("+") : (net < 0 ? _T("-") : _T(""));
+	long long absVal = net < 0 ? -net : net;
+	if (absVal >= 10000)
+		str.Format(_T("%s%s万"), sign, (LPCTSTR)CCommon::FormatNumber(absVal / 10000.0, 2));
+	else
+		str.Format(_T("%s%lld"), sign, absVal);
+	return str;
+}
+
+// "HH:MM" → 当日分钟数，解析失败返回-1
+static int MinuteKeyToInt(const std::string& key)
+{
+	auto pos = key.find(':');
+	if (pos == std::string::npos)
+		return -1;
+	int h = std::atoi(key.substr(0, pos).c_str());
+	int m = std::atoi(key.substr(pos + 1).c_str());
+	if (h < 0 || h > 23 || m < 0 || m > 59)
+		return -1;
+	return h * 60 + m;
+}
+
+// 实时净流入图：取每分钟主动买-主动卖手数，以0轴为中心，正流入向上画红柱、负流入向下画绿柱
+void CIndicatorChart::DrawNetInflowChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight, bool drawTimeLabels, const HoverState& hover)
+{
+	const auto& timelinePoint = *ctx.timelinePoint;
+
+	// 按数据点时间从分时成交汇总取净流入（手）：当前值 + 周期内最高/最低（用于K线式上下影线）
+	std::vector<long long> netVols(timelinePoint.size(), 0);
+	std::vector<long long> netHighs(timelinePoint.size(), 0);
+	std::vector<long long> netLows(timelinePoint.size(), 0);
+	if (!timelinePoint.empty() && !ctx.realtimeData.code.empty())
+	{
+		// 分屏时 30分/5分列会跨天显示：按数据点自身日期分别加载分钟汇总（同一帧内按日期缓存）
+		const std::string todayStr = CCommon::get_stock_trade_date();
+		std::map<std::string, std::map<std::string, STOCK::TickSummary>> daySummaryCache;
+		auto getSummary = [&](const std::string& date) -> const std::map<std::string, STOCK::TickSummary>&
+		{
+			auto it = daySummaryCache.find(date);
+			if (it != daySummaryCache.end())
+				return it->second;
+			return daySummaryCache.emplace(date,
+				g_data.GetDbManager().LoadTickSummary(ctx.realtimeData.code, date)).first->second;
+		};
+
+		// 用当前列自己的视图模式（分屏时 30分/5分/分时列各自不同），不能用全局当前模式
+		auto curMode = hover.viewMode;
+
+		// 分时列：一次查询可视分钟范围内的逐笔成交，用于累计分钟内净流入的运行高低点
+		std::vector<STOCK::Transaction> tickCache;
+		std::map<std::string, std::vector<const STOCK::Transaction*>> minuteTicks;
+		if (curMode == UI_VIEW_TIMELINE)
+		{
+			std::string firstKey = CCommon::subtractOneMinuteFast(timelinePoint.front().time.substr(0, 5));
+			std::string lastKey = CCommon::subtractOneMinuteFast(timelinePoint.back().time.substr(0, 5));
+			tickCache = g_data.GetDbManager().LoadTicksInRange(ctx.realtimeData.code, todayStr, firstKey, lastKey);
+			for (const auto& t : tickCache)
+				minuteTicks[t.timeKey].push_back(&t);
+		}
+
+		for (size_t i = 0; i < timelinePoint.size(); ++i)
+		{
+			const auto& item = timelinePoint[i];
+			if (curMode == UI_VIEW_TIMELINE)
+			{
+				const std::string key = CCommon::subtractOneMinuteFast(item.time.substr(0, 5));
+				auto mt = minuteTicks.find(key);
+				if (mt != minuteTicks.end() && !mt->second.empty())
+				{
+					// 分钟内逐笔累计（buyorsell: 0=主动买 1=主动卖），得到该分钟净流入的运行高低点与当前值
+					long long running = 0, high = 0, low = 0;
+					for (const auto* t : mt->second)
+					{
+						running += (t->buyOrSell == 0) ? static_cast<long long>(t->vol) : -static_cast<long long>(t->vol);
+						high = max(high, running);
+						low = min(low, running);
+					}
+					netVols[i] = running;
+					netHighs[i] = high;
+					netLows[i] = low;
+				}
+				else
+				{
+					// 无逐笔数据时退回分钟汇总值（高低值与当前值一致）
+					const auto& summary = getSummary(todayStr);
+					auto it = summary.find(key);
+					if (it != summary.end())
+					{
+						netVols[i] = static_cast<long long>(it->second.buy) - static_cast<long long>(it->second.sell);
+						netHighs[i] = netLows[i] = netVols[i];
+					}
+				}
+			}
+			else if (curMode == UI_VIEW_MIN5_KLINE || curMode == UI_VIEW_MIN30_KLINE)
+			{
+				// K线模式：按时间窗口 [K线结束时刻-interval, K线结束时刻) 累加分钟买卖量。
+				// 未走完的K线（如9:40时最新30分K线显示10:00）只累计窗口内已有数据，随行情实时更新
+				std::string date = (item.fullTime.size() >= 10 && item.fullTime[4] == '-')
+					? item.fullTime.substr(0, 10) : todayStr;
+				const auto& summary = getSummary(date);
+				if (summary.empty())
+					continue;
+				int labelMin = MinuteKeyToInt(item.time);
+				if (labelMin < 0)
+					continue;
+				int interval = (curMode == UI_VIEW_MIN5_KLINE) ? 5 : 30;
+				int startMin = labelMin - interval;
+				if (startMin < 0)
+					startMin = 0;
+				char startKey[8], endKey[8];
+				sprintf_s(startKey, "%02d:%02d", startMin / 60, startMin % 60);
+				sprintf_s(endKey, "%02d:%02d", labelMin / 60, labelMin % 60);
+				// 逐分钟累计得到周期内净流入的运行轨迹，记录最高/最低/当前值（用于上下影线）
+				long long running = 0, high = 0, low = 0;
+				for (auto it = summary.lower_bound(std::string(startKey));
+					it != summary.end() && it->first < std::string(endKey); ++it)
+				{
+					running += static_cast<long long>(it->second.buy) - static_cast<long long>(it->second.sell);
+					high = max(high, running);
+					low = min(low, running);
+				}
+				netVols[i] = running;
+				netHighs[i] = high;
+				netLows[i] = low;
+			}
+		}
+	}
+
+	const int titleH = g_data.RDPI(16);
+	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
+
+	// 标题栏背景 + 文字
+	memDC.FillSolidRect(CRect(0, areaTop, ctx.chartWidth, areaTop + titleH), RGB(245, 245, 245));
+	DrawNetInflowTitleBar(memDC, ctx, areaTop, titleH, hover, netVols);
+
+	memDC.SetBkMode(oldBkMode);
+
+	const int chartTop = areaTop + titleH;
+	const int chartHeight = areaHeight - titleH;
+	DrawNetInflowChartBody(memDC, ctx, chartTop, chartHeight, netVols, netHighs, netLows);
+	DrawNetInflowGrid(memDC, ctx, chartTop, chartHeight, netVols, netHighs, netLows);
+
+	if (drawTimeLabels && !timelinePoint.empty())
+	{
+		DrawTimeLabelsAt(memDC, timelinePoint, ctx.chartWidth,
+			chartTop + chartHeight + g_data.RDPI(2), ctx.xAxisPoints, ctx.xAxisLabelCount);
+	}
+}
+
+void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const HoverState& hover, const std::vector<long long>& netVols)
+{
+	if (netVols.empty())
+		return;
+
+	// 悬停时显示悬停分钟的值；鼠标移出后始终显示最后一根净流入柱（最新有效数据点）
+	int displayIdx = static_cast<int>(netVols.size()) - 1;
+	if (hover.isHoveringVolume && hover.hoveredBarIndex >= 0 && hover.hoveredBarIndex < static_cast<int>(netVols.size()))
+	{
+		displayIdx = hover.hoveredBarIndex;
+	}
+	else
+	{
+		for (int i = static_cast<int>(netVols.size()) - 1; i >= 0; --i)
+		{
+			if (netVols[i] != 0)
+			{
+				displayIdx = i;
+				break;
+			}
+		}
+	}
+	displayIdx = max(0, min(displayIdx, static_cast<int>(netVols.size()) - 1));
+
+	long long net = netVols[displayIdx];
+	int xPos = g_data.RDPI(4);
+	int centerY = areaTop + titleH / 2;
+
+	memDC.SetTextColor(COLOR_GRAY_TEXT);
+	CString label = _T("净流入:");
+	CSize labelSize = memDC.GetTextExtent(label);
+	memDC.TextOut(xPos, centerY - labelSize.cy / 2, label);
+	xPos += labelSize.cx;
+
+	memDC.SetTextColor(net >= 0 ? COLOR_RED_UP : COLOR_GREEN_DOWN);
+	CString valText = FormatNetVolumeText(net);
+	CSize valSize = memDC.GetTextExtent(valText);
+	memDC.TextOut(xPos, centerY - valSize.cy / 2, valText);
+}
+
+void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight, const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
+{
+	if (netVols.empty() || chartHeight <= 0)
+		return;
+
+	// 缩放按周期内最高/最低值计算，保证上下影线完整可见
+	long long maxAbs = 0;
+	for (size_t i = 0; i < netVols.size(); ++i)
+	{
+		long long hi = i < netHighs.size() ? netHighs[i] : netVols[i];
+		long long lo = i < netLows.size() ? netLows[i] : netVols[i];
+		maxAbs = max(maxAbs, std::abs(hi));
+		maxAbs = max(maxAbs, std::abs(lo));
+		maxAbs = max(maxAbs, std::abs(netVols[i]));
+	}
+	if (maxAbs == 0)
+		return;
+
+	const int centerY = chartTop + chartHeight / 2;
+	const int halfH = chartHeight / 2;
+	const int xSlots = ctx.xAxisPoints > 0 ? ctx.xAxisPoints : static_cast<int>(netVols.size());
+	int slotWidth = xSlots > 0 ? ctx.chartWidth / xSlots : 1;
+	int barWidth = max(2, slotWidth - 1);
+	int halfSlot = slotWidth / 2;
+	auto valueToY = [&](long long v) -> int
+	{
+		return centerY - static_cast<int>(v / static_cast<double>(maxAbs) * halfH);
+	};
+
+	for (int i = 0; i < static_cast<int>(netVols.size()); ++i)
+	{
+		long long cur = netVols[i];
+		long long high = i < static_cast<int>(netHighs.size()) ? netHighs[i] : cur;
+		long long low = i < static_cast<int>(netLows.size()) ? netLows[i] : cur;
+		if (cur == 0 && high == 0 && low == 0)
+			continue;
+		// K线式：实体为 0轴~当前值；上影线=实体顶部（当前值为负时是0轴）到最高值；下影线=实体底部到最低值
+		high = max(high, max(cur, 0LL));
+		low = min(low, min(cur, 0LL));
+		COLORREF color = cur > 0 ? COLOR_RED_UP : (cur < 0 ? COLOR_GREEN_DOWN : RGB(150, 150, 150));
+		int barX = static_cast<int>(ctx.chartWidth / static_cast<float>(xSlots) * i) + halfSlot - barWidth / 2;
+		int bodyTop = valueToY(max(cur, 0LL));
+		int bodyBottom = valueToY(min(cur, 0LL));
+		if (bodyBottom - bodyTop < 1)
+			bodyBottom = bodyTop + 1;
+
+		// 影线用 2px 宽填充矩形实现：以柱体中心对齐；上影线固定红色，下影线固定绿色
+		int wickLeft = barX + barWidth / 2 - 1;
+		if (high > max(cur, 0LL))
+			memDC.FillSolidRect(CRect(wickLeft, valueToY(high), wickLeft + 2, bodyTop), COLOR_RED_UP);
+		if (low < min(cur, 0LL))
+			memDC.FillSolidRect(CRect(wickLeft, bodyBottom, wickLeft + 2, valueToY(low) + 1), COLOR_GREEN_DOWN);
+
+		CBrush brush(color);
+		memDC.FillRect(CRect(barX, bodyTop, barX + barWidth, bodyBottom), &brush);
+	}
+}
+
+void CIndicatorChart::DrawNetInflowGrid(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight, const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
+{
+	// 与正文同一缩放口径：含上下影线极值
+	long long maxAbs = 0;
+	for (size_t i = 0; i < netVols.size(); ++i)
+	{
+		long long hi = i < netHighs.size() ? netHighs[i] : netVols[i];
+		long long lo = i < netLows.size() ? netLows[i] : netVols[i];
+		maxAbs = max(maxAbs, std::abs(hi));
+		maxAbs = max(maxAbs, std::abs(lo));
+		maxAbs = max(maxAbs, std::abs(netVols[i]));
+	}
+	if (maxAbs == 0)
+		return;
+
+	CPen pGrid(PS_DOT, 1, COLOR_GRAY_GRID);
+	CPen* pOld = memDC.SelectObject(&pGrid);
+
+	// 顶边框 + 上下 1/4 刻度虚线（对应 ±maxAbs/2），左侧显示刻度值
+	memDC.MoveTo(0, chartTop);
+	memDC.LineTo(ctx.chartWidth, chartTop);
+
+	int labelSavedDC = memDC.SaveDC();
+	CFont labelFont;
+	if (CreateScaledUiFont(memDC, labelFont, AXIS_LABEL_FONT_SCALE))
+		memDC.SelectObject(&labelFont);
+	memDC.SetTextColor(COLOR_GRAY_TEXT);
+	for (int i = 1; i <= 3; i += 2)
+	{
+		int yPos = chartTop + chartHeight * i / 4;
+		memDC.MoveTo(0, yPos);
+		memDC.LineTo(ctx.chartWidth, yPos);
+		long long volAtLine = (i == 1) ? (maxAbs / 2) : -(maxAbs / 2);
+		CString volLabel = FormatNetVolumeText(volAtLine);
+		CSize labelSize = memDC.GetTextExtent(volLabel);
+		memDC.TextOut(-labelSize.cx - g_data.RDPI(3), yPos - labelSize.cy / 2, volLabel);
+	}
+	memDC.RestoreDC(labelSavedDC);
+
+	// 0轴中线（实线，加粗视觉区分）
+	CPen axisPen(PS_SOLID, 1, RGB(150, 150, 150));
+	memDC.SelectObject(&axisPen);
+	int centerY = chartTop + chartHeight / 2;
+	memDC.MoveTo(0, centerY);
+	memDC.LineTo(ctx.chartWidth, centerY);
+	memDC.SelectObject(&pGrid);
+
+	// 竖向虚线：柱中心对齐，5/30分钟隔天交替黑色
+	if (!ctx.timelinePoint->empty())
+	{
+		DrawDayColoredVLines(memDC, *ctx.timelinePoint, ctx.chartWidth, ctx.xAxisPoints,
+			chartTop, chartHeight, pGrid);
+	}
+	memDC.SelectObject(pOld);
+}
+
 // ========== 成交量标题栏（CJL区域与成交量区域共用） ==========
 
 void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const HoverState& hover)
