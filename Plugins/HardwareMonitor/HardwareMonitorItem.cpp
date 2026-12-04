@@ -44,7 +44,10 @@ namespace HardwareMonitor
         const ItemInfo& item_info{ CHardwareMonitor::GetInstance()->m_settings.FindItemInfo(identifier) };
         if (item_info.specify_value_width)
         {
-            sample_text = std::wstring(item_info.value_width, L'0');
+            const auto type = static_cast<SensorType>(sensor_type);
+            const bool auto_throughput = item_info.unit == L"Auto";
+            const int value_width = auto_throughput ? std::max(3, item_info.value_width) : item_info.value_width;
+            sample_text = std::wstring(value_width, L'0');
             if (item_info.decimal_places > 0)
             {
                 sample_text += L'.';
@@ -54,9 +57,10 @@ namespace HardwareMonitor
             {
                 if (CHardwareMonitor::GetInstance()->m_tm_settings.sperate_with_space())
                     sample_text += L' ';
-                SensorType type = static_cast<SensorType>(sensor_type);
                 std::wstring unit;
-                if (!item_info.unit.empty())
+                if (auto_throughput)
+                    unit = L"MB/s";
+                else if (!item_info.unit.empty())
                     unit = item_info.unit;
                 else
                     unit = Common::StringToStdWstring(HardwareMonitorHelper::GetSensorTypeDefaultUnit(type));
@@ -114,20 +118,30 @@ namespace HardwareMonitor
             }
             sensor_type = static_cast<int>(sensor->SensorType);
 
-            //判断是否要显示通知
-            item_value_with_unit = HardwareMonitorHelper::GetSensorValue(sensor, unit);
-            if (item_info.show_notify)
+            // 没有采样时保留上一次用于判断通知的读数。
+            if (!sensor->Value.HasValue)
+                return;
+
+            String^ notification_unit = unit;
+            double notification_threshold = item_info.notify_value;
+            if (sensor->SensorType == SensorType::Throughput)
             {
-                if (last_item_value_with_unit < item_info.notify_value && item_value_with_unit >= item_info.notify_value)
-                {
-                    String^ format_str = MonitorGlobal::Instance()->GetString(L"ValueExceedNotifyMsg");
-                    String^ value_with_unit = HardwareMonitorHelper::GetSensorValueText(sensor, unit);
-                    String^ str_msg = String::Format(format_str, gcnew String(item_name.c_str()), value_with_unit);
-                    CHardwareMonitor::GetInstance()->GetMainApp()->ShowNotifyMessage(Common::StringToStdWstring(str_msg).c_str());
-                    last_item_value_with_unit = item_value_with_unit;
-                }
+                // 网速通知的历史读数和阈值统一使用 KB/s。
+                notification_unit = "KB/s";
+                if (unit->Equals("MB/s"))
+                    notification_threshold *= 1024.0;
             }
-            last_item_value_with_unit = item_value_with_unit;
+            const float notification_value = HardwareMonitorHelper::GetSensorValue(sensor, notification_unit);
+            ITrafficMonitor* app = CHardwareMonitor::GetInstance()->GetMainApp();
+            if (item_info.show_notify && app != nullptr &&
+                last_notification_value < notification_threshold && notification_value >= notification_threshold)
+            {
+                String^ format_str = MonitorGlobal::Instance()->GetString(L"ValueExceedNotifyMsg");
+                String^ value_with_unit = HardwareMonitorHelper::GetSensorValueText(sensor, unit);
+                String^ str_msg = String::Format(format_str, gcnew String(item_name.c_str()), value_with_unit);
+                app->ShowNotifyMessage(Common::StringToStdWstring(str_msg).c_str());
+            }
+            last_notification_value = notification_value;
         }
     }
 

@@ -75,7 +75,11 @@ namespace HardwareMonitor
         case SensorType::Factor: unitList->Add(""); break;
         case SensorType::Data: unitList->Add("GB"); unitList->Add("MB"); break;
         case SensorType::SmallData: unitList->Add("MB"); unitList->Add("GB"); break;
-        case SensorType::Throughput: unitList->Add("KB/s"); unitList->Add("MB/s"); break;
+        case SensorType::Throughput:
+            unitList->Add("KB/s");
+            unitList->Add("MB/s");
+            unitList->Add("Auto");
+            break;
         case SensorType::TimeSpan: unitList->Add("s"); break;
         case SensorType::Energy: unitList->Add("mWh"); unitList->Add("Wh"); break;
         case SensorType::Noise: unitList->Add("dBA"); break;
@@ -206,17 +210,35 @@ namespace HardwareMonitor
     String^ HardwareMonitorHelper::GetSensorValueText(ISensor^ sensor, String^ unit, int decimal_place, bool show_unit, bool seperate_with_space)
     {
         String^ sensor_str;
+        const bool auto_throughput = sensor->SensorType == SensorType::Throughput && unit->Equals("Auto");
         if (sensor->Value.HasValue)
         {
+            if (auto_throughput)
+                unit = "KB/s";
             float value = GetSensorValue(sensor, unit);
             String^ formatString = String::Format("F{0}", decimal_place);
-            sensor_str += value.ToString(formatString);
+            sensor_str = value.ToString(formatString);
+            if (auto_throughput)
+            {
+                // 四舍五入后达到四位整数时也换单位，保留配置的小数位。
+                for (int scale = 0; scale < 2; ++scale)
+                {
+                    if (value < 1000.0f && !sensor_str->StartsWith("1000", StringComparison::Ordinal))
+                        break;
+                    if (scale == 0)
+                        unit = "MB/s";
+                    else
+                        unit = "GB/s";
+                    value /= 1024.0f;
+                    sensor_str = value.ToString(formatString);
+                }
+            }
         }
         else
         {
             sensor_str += "--";
         }
-        if (show_unit)
+        if (show_unit && !(auto_throughput && unit->Equals("Auto")))
         {
             if (seperate_with_space)
                 sensor_str += " ";

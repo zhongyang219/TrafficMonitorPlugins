@@ -190,6 +190,15 @@
   <data name="Temperature" xml:space="preserve">
     <value>温度</value>
   </data>
+  <data name="AutoUnit" xml:space="preserve">
+    <value>自动</value>
+  </data>
+  <data name="AutoUnitNotifyLabel" xml:space="preserve">
+    <value>超限时通知（KB/s）</value>
+  </data>
+  <data name="NotifyLabel" xml:space="preserve">
+    <value>超过以下值时显示通知:</value>
+  </data>
   <data name="Throughput" xml:space="preserve">
     <value>速率</value>
   </data>
