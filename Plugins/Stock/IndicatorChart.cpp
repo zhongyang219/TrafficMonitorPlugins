@@ -785,13 +785,13 @@ void CIndicatorChart::DrawNetInflowChartArea(CDC& memDC, const TimelineDrawConte
 		const std::string todayStr = CCommon::get_stock_trade_date();
 		std::map<std::string, std::map<std::string, STOCK::TickSummary>> daySummaryCache;
 		auto getSummary = [&](const std::string& date) -> const std::map<std::string, STOCK::TickSummary>&
-		{
-			auto it = daySummaryCache.find(date);
-			if (it != daySummaryCache.end())
-				return it->second;
-			return daySummaryCache.emplace(date,
-				g_data.GetDbManager().LoadTickSummary(ctx.realtimeData.code, date)).first->second;
-		};
+			{
+				auto it = daySummaryCache.find(date);
+				if (it != daySummaryCache.end())
+					return it->second;
+				return daySummaryCache.emplace(date,
+					g_data.GetDbManager().LoadTickSummary(ctx.realtimeData.code, date)).first->second;
+			};
 
 		// 用当前列自己的视图模式（分屏时 30分/5分/分时列各自不同），不能用全局当前模式
 		auto curMode = hover.viewMode;
@@ -897,7 +897,8 @@ void CIndicatorChart::DrawNetInflowChartArea(CDC& memDC, const TimelineDrawConte
 	}
 }
 
-void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const HoverState& hover, const std::vector<long long>& netVols)
+void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH,
+	const HoverState& hover, const std::vector<long long>& netVols)
 {
 	if (netVols.empty())
 		return;
@@ -925,19 +926,35 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	int xPos = g_data.RDPI(4);
 	int centerY = areaTop + titleH / 2;
 
-	memDC.SetTextColor(COLOR_GRAY_TEXT);
 	CString label = _T("净流入:");
+	CString valText = FormatNetVolumeText(net);
+
+	// 与成交量标题栏一致：按可用宽高自动缩小标题字体，并裁剪到标题栏内，避免文字溢出
+	// 基准缩放 80：净流入标题文字较短，若传 100 则宽列不溢出、会保留 DC 默认大字体，
+	// 与成交量标题栏（长文本必被缩小）大小不一致，故固定基准比例后再按宽度二次收缩
+	int savedDC = memDC.SaveDC();
+	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
+	CFont titleFont;
+	CFont* pOldTitleFont = nullptr;
+	if (CreateFittedTitleFont(memDC, label + valText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont, 8, 90))
+		pOldTitleFont = memDC.SelectObject(&titleFont);
+
+	memDC.SetTextColor(COLOR_GRAY_TEXT);
 	CSize labelSize = memDC.GetTextExtent(label);
 	memDC.TextOut(xPos, centerY - labelSize.cy / 2, label);
 	xPos += labelSize.cx;
 
 	memDC.SetTextColor(net >= 0 ? COLOR_RED_UP : COLOR_GREEN_DOWN);
-	CString valText = FormatNetVolumeText(net);
 	CSize valSize = memDC.GetTextExtent(valText);
 	memDC.TextOut(xPos, centerY - valSize.cy / 2, valText);
+
+	if (pOldTitleFont)
+		memDC.SelectObject(pOldTitleFont);
+	memDC.RestoreDC(savedDC);
 }
 
-void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight, const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
+void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight,
+	const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
 {
 	if (netVols.empty() || chartHeight <= 0)
 		return;
@@ -960,11 +977,13 @@ void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawConte
 	const int xSlots = ctx.xAxisPoints > 0 ? ctx.xAxisPoints : static_cast<int>(netVols.size());
 	int slotWidth = xSlots > 0 ? ctx.chartWidth / xSlots : 1;
 	int barWidth = max(2, slotWidth - 1);
+	// 柱宽缩小 1/4（最小保留 2px，避免窄列时柱子消失）
+	barWidth = max(2, barWidth * 3 / 4);
 	int halfSlot = slotWidth / 2;
 	auto valueToY = [&](long long v) -> int
-	{
-		return centerY - static_cast<int>(v / static_cast<double>(maxAbs) * halfH);
-	};
+		{
+			return centerY - static_cast<int>(v / static_cast<double>(maxAbs) * halfH);
+		};
 
 	for (int i = 0; i < static_cast<int>(netVols.size()); ++i)
 	{
@@ -995,7 +1014,8 @@ void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawConte
 	}
 }
 
-void CIndicatorChart::DrawNetInflowGrid(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight, const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
+void CIndicatorChart::DrawNetInflowGrid(CDC& memDC, const TimelineDrawContext& ctx, int chartTop, int chartHeight,
+	const std::vector<long long>& netVols, const std::vector<long long>& netHighs, const std::vector<long long>& netLows)
 {
 	// 与正文同一缩放口径：含上下影线极值
 	long long maxAbs = 0;

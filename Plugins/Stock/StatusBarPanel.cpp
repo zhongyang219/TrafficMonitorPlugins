@@ -279,19 +279,29 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 	const int GAP = 2;
 	std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
 
-	const int orderBookW = g_data.RDPI(168);
+	/*const int orderBookW = g_data.RDPI(168);
 	int arrowZoneW = 0;
 	if (ctx.showAvgDiff && !ctx.trendArrowStr.IsEmpty())
-		arrowZoneW = GAP + memDC.GetTextExtent(ctx.trendArrowStr).cx;
-	int availW = w - orderBookW - arrowZoneW;
+		arrowZoneW = GAP + memDC.GetTextExtent(ctx.trendArrowStr).cx;*/
+	int availW = w - g_data.RDPI(180);
 
 	const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
-	const int colWidth = availW / max(relatedCount, 1);
+	const int COL_GAP = 3;   // 相邻关联股票背景之间的空隙(px)
+
+	// 关联股票背景列：按可用宽度均分铺满整个关联标题栏（右侧不留大片空白），列间固定空 3px
+	int bgColWidth = 0;
+	if (relatedCount > 0)
+	{
+		bgColWidth = availW / relatedCount - COL_GAP;
+		if (bgColWidth < g_data.RDPI(20))
+			bgColWidth = g_data.RDPI(20);
+	}
+
 	int upCount = 0, downCount = 0;   // 直接统计本帧绘制的箭头，保证与屏幕上的箭头数一致
 	for (int i = 0; i < relatedCount; i++)
 	{
 		auto stockData = g_data.GetStockData(ctx.relatedCodes[i]);
-		int colX = i * colWidth;
+		int colX = i * (bgColWidth + COL_GAP);
 		int textX = colX + GAP;
 
 		if (stockData && stockData->info.is_ok)
@@ -313,17 +323,13 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			CString changeStr = CCommon::prefixFormat(diffPercent);
 			int changeW = memDC.GetTextExtent(changeStr).cx;
 			int trendW = hasTrend ? (memDC.GetTextExtent(strTrend).cx + GAP) : 0;
-			int totalTextW = changeW + trendW;
 
-			// 背景绘制：按当日最低/最高/当前涨跌幅分两段
+			// 背景绘制：固定宽度铺满本列（列间已留 2px 空隙），按当日最低/最高/当前涨跌幅分两段
 			// 最低→当前 画红色，当前→最高 画绿色；深浅沿用原有 3/5/10 阈值
 			// 不再有"3%以内无背景"的区间：任何涨跌幅都有背景色
 			// 数字仍只显示当前涨跌幅，不显示最低/最高
-			const int bgPad = g_data.RDPI(2);
-			int bgX = textX - bgPad;
-			int bgW = totalTextW + bgPad * 2;
-			int maxBgW = (colX + colWidth) - bgX;
-			if (bgW > maxBgW) bgW = max(0, maxBgW);
+			int bgX = colX;
+			int bgW = bgColWidth;
 
 			RelatedDiffRange range = g_data.GetRelatedDiffRange(ctx.relatedCodes[i]);
 
@@ -345,7 +351,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 
 				// 绿色段深浅由 (最高 - 当前) 决定：>=6 墨绿，>=3 绿，>=0 浅绿
 				COLORREF greenColor = (fall >= 6.0) ? COLOR_BG_DARK_GREEN
-					: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_LIGHT_GREEN;
+					: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_BG_LIGHT_GREEN;
 
 				// 当前值在 [min, max] 中的位置决定红绿分界
 				double ratio = (diffPercent - range.minVal) / (range.maxVal - range.minVal);
@@ -370,7 +376,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 				else if (fall > 0.0)
 				{
 					COLORREF greenColor = (fall >= 6.0) ? COLOR_BG_DARK_GREEN
-						: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_LIGHT_GREEN;
+						: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_BG_LIGHT_GREEN;
 					memDC.FillSolidRect(bgX, topBarY, bgW, singleBarHeight, greenColor);
 				}
 			}
@@ -409,7 +415,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 	int upW = memDC.GetTextExtent(upStr).cx;
 	int downW = memDC.GetTextExtent(downStr).cx;
 	int summaryW = upW + GAP + downW;
-	int colsEnd = relatedCount * colWidth;
+	int colsEnd = relatedCount * (bgColWidth + COL_GAP);
 
 	int summaryRight;
 	if (ctx.showAvgDiff)

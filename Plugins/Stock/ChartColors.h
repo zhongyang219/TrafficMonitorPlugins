@@ -34,7 +34,8 @@
 #define COLOR_BG_LIGHT_RED        RGB(255, 146, 102)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
 #define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
-#define COLOR_BG_GREEN            RGB(0, 153, 43)    // <= -5% 绿色背景
+#define COLOR_BG_LIGHT_GREEN      RGB(51, 255, 109)    // <= -5% 绿色背景
+#define COLOR_BG_GREEN            RGB(0, 204, 57)    // <= -5% 绿色背景
 #define COLOR_BG_DARK_GREEN       RGB(6, 50, 8)    // <= -10% 墨绿色背景
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
