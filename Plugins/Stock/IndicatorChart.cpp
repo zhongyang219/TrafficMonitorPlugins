@@ -331,9 +331,11 @@ namespace
 		geom.unitY = (height / 2.0f - g_data.RDPI(2)) / static_cast<float>(lineMaxAbs > 0 ? lineMaxAbs : 1.0);
 		geom.barUnitY = (height / 2.0f - g_data.RDPI(2)) / static_cast<float>(barMaxAbs > 0 ? barMaxAbs : 1.0);
 		geom.xSlots = (xAxisPoints > 0) ? xAxisPoints : totalPts;
-		const int fixedGap = 1;
 		int slotWidth = geom.xSlots > 0 ? width / geom.xSlots : 1;
-		geom.barWidth = max(2, static_cast<int>((slotWidth - fixedGap)) * 0.6);
+		// MACD柱之间的间隔固定为3像素：柱宽 = 槽位宽 - 间隔
+		// （槽位过窄时柱宽最小保留2px，避免柱子消失；此时实际间隔会小于3）
+		const int fixedBarGap = 3;
+		geom.barWidth = max(2, slotWidth - fixedBarGap);
 		geom.halfSlot = slotWidth / 2;
 		return geom;
 	}

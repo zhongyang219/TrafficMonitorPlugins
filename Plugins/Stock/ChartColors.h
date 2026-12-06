@@ -31,12 +31,12 @@
 #define COLOR_MACD_SUB            RGB(180, 180, 180)  // MACD辅助线浅灰色
 
 // 涨幅/盈亏背景颜色
-#define COLOR_BG_LIGHT_RED        RGB(255, 146, 102)    // >= 5% 红色背景
+#define COLOR_BG_LIGHT_RED        RGB(255, 159, 159)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
 #define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
-#define COLOR_BG_LIGHT_GREEN      RGB(51, 255, 109)    // <= -5% 绿色背景
-#define COLOR_BG_GREEN            RGB(0, 204, 57)    // <= -5% 绿色背景
-#define COLOR_BG_DARK_GREEN       RGB(6, 50, 8)    // <= -10% 墨绿色背景
+#define COLOR_BG_LIGHT_GREEN      RGB(102, 255, 102)    // <= -5% 绿色背景
+#define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -5% 绿色背景
+#define COLOR_BG_DARK_GREEN       RGB(0, 30, 0)    // <= -10% 墨绿色背景
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
 // sampleText 为将要绘制的完整文本，用于测量所需宽高；success 返回是否已创建缩放字体。

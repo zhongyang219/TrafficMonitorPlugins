@@ -3,6 +3,7 @@
 #include "ChartContext.h"
 #include "Common.h"
 #include <StockDef.h>
+#include <map>
 
 // 走势图绘制模块
 // 职责：绘制分时走势图、5分钟/30分钟/日K价格图、悬停覆盖层、价格区域标题栏等
@@ -43,6 +44,24 @@ public:
 		COLORREF maSignalColor{ CLR_INVALID };      // MA按钮信号颜色：金叉=红色，死叉=绿色
 	};
 
+	// 布林带触轨闪烁（由 CFloatingWnd 的闪烁定时器驱动）
+	bool m_bollBlinkOn{ true };      // 闪烁相位：true=正常绘制，false=触轨的轨道隐藏一帧
+	bool m_bollAlertActive{ false }; // 最近一次绘制是否存在处于闪烁窗口内的触轨（定时器据此决定是否重绘）
+
+	// 单条轨道的闪烁跟踪：触轨上升沿开启 1 分钟闪烁窗口，离开轨道即复位，等待下次触轨重新计时
+	struct BollBandBlinkTrack {
+		bool touching{ false }; // 上一帧是否触轨（边沿检测缓存）
+		bool active{ false };   // 闪烁窗口是否开启
+		DWORD startTick{ 0 };   // 窗口开启时刻（GetTickCount）
+	};
+	// 一张图（分时/5分/30分）的上轨+下轨跟踪状态
+	struct BollChartBlinkState {
+		BollBandBlinkTrack upper;
+		BollBandBlinkTrack lower;
+	};
+	// key = (指标模型指针, 视图模式)：确保每张图独立跟踪，互不串扰，切视图也不残留
+	std::map<std::pair<const void*, int>, BollChartBlinkState> m_bollBlinkTracks;
+
 	// 分时图绘制
 	void DrawTimelineHeader(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover);
 	void DrawTimelineBackgroundHighlights(CDC& memDC, const TimelineDrawContext& ctx);
@@ -65,4 +84,10 @@ public:
 
 	// 价格区域（标题栏+走势图一体化）
 	void DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight, HoverState& hover);
+
+private:
+	// 绘制布林带上/中/下轨；enableBlink=true 时当前价触轨的轨道按 m_bollBlinkOn 闪烁
+	void DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
+		int totalPoints, int xStep, double minPrice, double unitY,
+		bool clampY, bool enableBlink, UIViewMode viewMode);
 };

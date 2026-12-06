@@ -21,6 +21,9 @@
 // 大盘指数优先级列表与 GetStockPriority 已移至 Stock.h/Stock.cpp，供各模块共享
 
 // 颜色常量已移至 ChartColors.h，供各图表模块共享
+const int s_timeLineCount = 26;
+const int s_5minCount = 18;
+const int s_30minCount = 12;
 
 void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLeft, int chartTop, int chartWidth, int chartHeight,
 	STOCK::Price price, bool isHigh, COLORREF color)
@@ -160,7 +163,8 @@ enum {
 	IDC_EXPAND_BTN = 1020,
 	IDC_TOGGLE_STOCK_LIST_BTN = 1021,
 	IDC_REFRESH_TIMER = 1023,
-	IDC_TICK_DETAIL_BTN = 1024
+	IDC_TICK_DETAIL_BTN = 1024,
+	IDC_BOLL_BLINK_TIMER = 1025
 };
 
 BEGIN_MESSAGE_MAP(CFloatingWnd, CWnd)
@@ -272,6 +276,8 @@ int CFloatingWnd::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 	// 固定1秒定时检查：数据变化时才重绘，无变化则跳过
 	SetTimer(IDC_REFRESH_TIMER, 1000, NULL);
+	// 布林带触轨闪烁：500ms 翻转相位，仅在有触轨时重绘图表区域
+	SetTimer(IDC_BOLL_BLINK_TIMER, 500, NULL);
 
 	Invalidate();
 	return 0;
@@ -396,6 +402,9 @@ void CFloatingWnd::OnPaint()
 
 	PaintGeom g = CalcPaintGeom(rect.Width(), rect.Height());
 	PaintData d = LoadPaintData();
+
+	// 每帧重置布林带触轨标记，由后续绘制置位（供闪烁定时器判断是否需要重绘）
+	m_timelineChart.m_bollAlertActive = false;
 
 	if (m_viewMode != UI_VIEW_OVERVIEW)
 	{
@@ -1155,16 +1164,16 @@ void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const Paint
 	const SplitTimelineColumns cols = CalcSplitTimelineColumns(chartWidth);
 
 	int splitTotalPoints = static_cast<int>(timelinePoint.size());
-	int splitVisibleCount = min(15, splitTotalPoints);
+	int splitVisibleCount = min(s_timeLineCount, splitTotalPoints);
 	m_timelineLastTotalPoints = splitTotalPoints;
 	int splitStartIndex = max(0, splitTotalPoints - splitVisibleCount);
 
 	int total5 = static_cast<int>(min5Points.size());
-	int visible5 = min(12, total5);
+	int visible5 = min(s_5minCount, total5);
 	int startIndex5 = max(0, total5 - visible5);
 
 	int total30 = static_cast<int>(min30Points.size());
-	int visible30 = min(8, total30);
+	int visible30 = min(s_30minCount, total30);
 	int startIndex30 = max(0, total30 - visible30);
 
 	{
@@ -1336,7 +1345,7 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	ctx.startIndex = startIndex;
 	ctx.visibleCount = visibleCount;
 	// 分屏分时列固定15个槽位，数据不足时右侧留空；窄列只显示2个时间标签，避免挤在一起
-	ctx.xAxisPoints = (titleMode == PriceTitleMode::IopvPremium) ? 15 : ((viewMode >= UI_VIEW_MIN5_KLINE) ? 0 : visibleCount);
+	ctx.xAxisPoints = (titleMode == PriceTitleMode::IopvPremium) ? s_timeLineCount : ((viewMode >= UI_VIEW_MIN5_KLINE) ? 0 : visibleCount);
 	ctx.xAxisLabelCount = (titleMode == PriceTitleMode::Default) ? 7 : 2;
 	ctx.klineData = klineData;
 	ctx.overlayKDJInMacd = m_overlayKDJInMacd;
@@ -2220,11 +2229,11 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		{
 			// 分屏：各列固定显示根数（30分钟8根、5分钟12根、分时15根）
 			if (splitHoverCol == 0)
-				visibleCount = min(8, totalPoints);
+				visibleCount = min(s_30minCount, totalPoints);
 			else if (splitHoverCol == 1)
-				visibleCount = min(12, totalPoints);
+				visibleCount = min(s_5minCount, totalPoints);
 			else
-				visibleCount = min(15, totalPoints);
+				visibleCount = min(s_timeLineCount, totalPoints);
 			startIndex = max(0, totalPoints - visibleCount);
 		}
 		else
@@ -2247,7 +2256,7 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		int adjX = point.x - hoverChartLeft;
 		int effectiveWidth = hoverChartRight - hoverChartLeft;
 		// 分屏均按实际可见根数计算（分时列固定15个槽位），单列分时模式按固定格数
-		int xSlotCount = (splitTimeline && splitHoverCol == 2) ? 15
+		int xSlotCount = (splitTimeline && splitHoverCol == 2) ? s_timeLineCount
 			: ((splitTimeline || m_viewMode >= UI_VIEW_MIN5_KLINE) ? visibleCount : m_timelineVisibleCount);
 		int relIndex = static_cast<int>(adjX * static_cast<float>(xSlotCount) / effectiveWidth);
 		relIndex = max(0, min(relIndex, visibleCount - 1));
@@ -3287,6 +3296,7 @@ LRESULT CFloatingWnd::OnShowTradeDialog(WPARAM wParam, LPARAM lParam)
 void CFloatingWnd::OnDestroy()
 {
 	KillTimer(IDC_REFRESH_TIMER);
+	KillTimer(IDC_BOLL_BLINK_TIMER);
 
 	CWnd::OnDestroy();
 
@@ -3300,7 +3310,19 @@ void CFloatingWnd::OnDestroy()
 
 void CFloatingWnd::OnTimer(UINT_PTR nIDEvent)
 {
-	if (nIDEvent == IDC_REFRESH_TIMER)
+	if (nIDEvent == IDC_BOLL_BLINK_TIMER)
+	{
+		// 翻转布林带闪烁相位；仅当存在触轨时重绘图表区域，避免无意义刷新
+		m_timelineChart.m_bollBlinkOn = !m_timelineChart.m_bollBlinkOn;
+		if (m_timelineChart.m_bollAlertActive)
+		{
+			CRect rect;
+			GetClientRect(&rect);
+			PaintGeom g = CalcPaintGeom(rect.Width(), rect.Height());
+			InvalidateRect(CRect(0, g.headerHeight, g.chartWidth, rect.Height()));
+		}
+	}
+	else if (nIDEvent == IDC_REFRESH_TIMER)
 	{
 		// 1秒定时检查：图表和盘口分别判断，任一有变化才重绘
 		bool needRedraw = false;

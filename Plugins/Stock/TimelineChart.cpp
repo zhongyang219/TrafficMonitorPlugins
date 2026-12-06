@@ -404,6 +404,97 @@ void CTimelineChart::DrawTimelineGridAndLines(CDC& memDC, const TimelineDrawCont
 	DrawTimelineCostAndProfitLines(memDC, ctx, hover);
 }
 
+// 绘制布林带上/中/下轨（短横线虚线）。
+// clampY：是否把纵轴坐标钳制在价格区内（5分钟/30分钟/日K 开启，分时关闭，与原逻辑一致）。
+// enableBlink：当前价 >= 上轨 或 <= 下轨 时，对应轨道按 m_bollBlinkOn 闪烁（分时/5分/30分开启）。
+// 闪烁在触轨上升沿开启，持续 1 分钟后自动停止；离开轨道即复位，等待下次触轨重新计时。
+void CTimelineChart::DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
+	int totalPoints, int xStep, double minPrice, double unitY,
+	bool clampY, bool enableBlink, UIViewMode viewMode)
+{
+	if (!ctx.indicatorModel)
+		return;
+	const auto& upperBand = ctx.indicatorModel->GetBollUpper();
+	const auto& middleBand = ctx.indicatorModel->GetBollMid();
+	const auto& lowerBand = ctx.indicatorModel->GetBollLower();
+
+	int chartTop = ctx.priceChartTop;
+	int chartBottom = ctx.priceChartTop + ctx.priceChartHeight;
+
+	auto bandPriceToY = [&](double price) -> int {
+		int py = chartTop + ctx.priceChartHeight - static_cast<int>(round((price - minPrice) * unitY));
+		if (clampY)
+			py = max(chartTop, min(py, chartBottom));
+		return py;
+		};
+
+	auto drawBandLine = [&](const std::vector<double>& band, COLORREF color) {
+		CPen bandPen(PS_DASH, 1, color);
+		memDC.SelectObject(&bandPen);
+		bool first = true;
+		for (int i = 0; i < totalPoints; i++)
+		{
+			int globalIdx = ctx.startIndex + i;
+			if (globalIdx >= static_cast<int>(band.size()) || band[globalIdx] <= 0) continue;
+			int pointX = static_cast<int>(ctx.chartWidth / static_cast<float>(xStep) * i)
+				+ static_cast<int>(ctx.chartWidth / static_cast<float>(xStep) / 2);
+			int py = bandPriceToY(band[globalIdx]);
+			if (first)
+			{
+				memDC.MoveTo(pointX, py);
+				first = false;
+			}
+			else
+			{
+				memDC.LineTo(pointX, py);
+			}
+		}
+		};
+
+	bool drawUpper = true, drawLower = true;
+	if (enableBlink)
+	{
+		double curPrice = static_cast<double>(ctx.realtimeData.currentPrice);
+		auto latestBandVal = [&](const std::vector<double>& band) -> double {
+			if (band.empty()) return 0.0;
+			int last = ctx.startIndex + totalPoints - 1;
+			if (last >= static_cast<int>(band.size())) last = static_cast<int>(band.size()) - 1;
+			for (int i = last; i >= 0; --i) if (band[i] > 0) return band[i];
+			return 0.0;
+			};
+		double bollUp = latestBandVal(upperBand);
+		double bollDn = latestBandVal(lowerBand);
+		// 真实触轨电平（而非"进入函数即真"），用于边沿检测
+		// 加入 ±0.001 容差，价格贴近轨道时也算触发
+		const double kTouchTolerance = 0.001;
+		bool upTouch = (curPrice > 0 && bollUp > 0 && curPrice >= bollUp - kTouchTolerance);
+		bool dnTouch = (curPrice > 0 && bollDn > 0 && curPrice <= bollDn + kTouchTolerance);
+
+		const DWORD kBlinkDurationMs = 60 * 1000; // 闪烁持续 1 分钟
+		DWORD now = GetTickCount();
+		// 每张图（按 指标模型 + 视图模式 区分）独立维护上/下轨的闪烁状态，互不串扰
+		auto& state = m_bollBlinkTracks[std::make_pair((const void*)ctx.indicatorModel, (int)viewMode)];
+
+		auto updateTrack = [&](BollBandBlinkTrack& track, bool touch) -> bool {
+			if (touch && !track.touching) { track.active = true; track.startTick = now; } // 上升沿开启窗口
+			track.touching = touch;
+			if (!touch) track.active = false; // 离开轨道即复位，下次触轨重新计时
+			return track.active && (DWORD)(now - track.startTick) < kBlinkDurationMs;
+			};
+
+		bool upperBlink = updateTrack(state.upper, upTouch);
+		bool lowerBlink = updateTrack(state.lower, dnTouch);
+
+		if (upperBlink || lowerBlink) m_bollAlertActive = true;
+		if (upperBlink && !m_bollBlinkOn) drawUpper = false;
+		if (lowerBlink && !m_bollBlinkOn) drawLower = false;
+	}
+
+	if (drawUpper) drawBandLine(upperBand, COLOR_RED_UP);
+	drawBandLine(middleBand, RGB(0, 0, 230));
+	if (drawLower) drawBandLine(lowerBand, COLOR_GREEN_DOWN);
+}
+
 void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
 {
 	const auto& timelinePoint = *ctx.timelinePoint;
@@ -440,7 +531,7 @@ void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContex
 
 	// 均价线（点虚线，先画）
 	{
-		CPen avgLinePen(PS_SOLID, 1, COLOR_BLUE_COST);
+		CPen avgLinePen(PS_SOLID, 1, RGB(255, 215, 0));
 		CPen* pOldAvgPen = memDC.SelectObject(&avgLinePen);
 		bool firstAvgPoint = true;
 		for (int i = 0; i < totalPoints; i++)
@@ -511,41 +602,7 @@ void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContex
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列，不做逐点计算
 	if (hover.showBollBands && ctx.indicatorModel)
-	{
-		const auto& upperBand = ctx.indicatorModel->GetBollUpper();
-		const auto& middleBand = ctx.indicatorModel->GetBollMid();
-		const auto& lowerBand = ctx.indicatorModel->GetBollLower();
-
-		auto priceToY = [&](double price) -> int {
-			return ctx.priceChartTop + ctx.priceChartHeight - static_cast<int>(round((price - minPrice) * unitY));
-			};
-
-		auto drawBandLine = [&](const std::vector<double>& band, COLORREF color) {
-			CPen bandPen(PS_DASH, 1, color);
-			memDC.SelectObject(&bandPen);
-			bool first = true;
-			for (int i = 0; i < totalPoints; i++)
-			{
-				int globalIdx = ctx.startIndex + i;
-				if (globalIdx >= static_cast<int>(band.size()) || band[globalIdx] <= 0) continue;
-				int pointX = static_cast<int>(ctx.chartWidth / static_cast<float>(xAxisPts) * i) + static_cast<int>(ctx.chartWidth / static_cast<float>(xAxisPts) / 2);
-				int py = priceToY(band[globalIdx]);
-				if (first)
-				{
-					memDC.MoveTo(pointX, py);
-					first = false;
-				}
-				else
-				{
-					memDC.LineTo(pointX, py);
-				}
-			}
-			};
-
-		drawBandLine(upperBand, COLOR_RED_UP);
-		drawBandLine(middleBand, RGB(85, 85, 85));
-		drawBandLine(lowerBand, COLOR_GREEN_DOWN);
-	}
+		DrawBollBands(memDC, ctx, totalPoints, xAxisPts, minPrice, unitY, false, true, hover.viewMode);
 
 	// 绘制基金净值曲线
 	if (ctx.realtimeData.IsETF())
@@ -1324,42 +1381,7 @@ void CTimelineChart::DrawMin5KLinePriceChart(CDC& memDC, const TimelineDrawConte
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列
 	if (hover.showBollBands && ctx.indicatorModel)
-	{
-		const auto& upperBand = ctx.indicatorModel->GetBollUpper();
-		const auto& middleBand = ctx.indicatorModel->GetBollMid();
-		const auto& lowerBand = ctx.indicatorModel->GetBollLower();
-
-		auto bandPriceToY = [&](double price) -> int {
-			int py = ctx.priceChartTop + ctx.priceChartHeight - static_cast<int>(round((price - minPrice) * unitY));
-			return max(ctx.priceChartTop, min(py, ctx.priceChartTop + ctx.priceChartHeight));
-			};
-
-		auto drawBandLine = [&](const std::vector<double>& band, COLORREF color) {
-			CPen bandPen(PS_DASH, 1, color);
-			memDC.SelectObject(&bandPen);
-			bool first = true;
-			for (int i = 0; i < totalPoints; i++)
-			{
-				int globalIdx = ctx.startIndex + i;
-				if (globalIdx >= static_cast<int>(band.size()) || band[globalIdx] <= 0) continue;
-				int pointX = static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) * i) + static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) / 2);
-				int py = bandPriceToY(band[globalIdx]);
-				if (first)
-				{
-					memDC.MoveTo(pointX, py);
-					first = false;
-				}
-				else
-				{
-					memDC.LineTo(pointX, py);
-				}
-			}
-			};
-
-		drawBandLine(upperBand, COLOR_RED_UP);
-		drawBandLine(middleBand, RGB(0, 0, 230));
-		drawBandLine(lowerBand, COLOR_GREEN_DOWN);
-	}
+		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, true, hover.viewMode);
 
 	// 绘制基金净值曲线：数据取每根K线最后时间点（bar时间即结束时刻）的净值
 	if (ctx.realtimeData.IsETF() && (hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
@@ -1688,42 +1710,7 @@ void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContex
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列
 	if (hover.showBollBands && ctx.indicatorModel)
-	{
-		const auto& upperBand = ctx.indicatorModel->GetBollUpper();
-		const auto& middleBand = ctx.indicatorModel->GetBollMid();
-		const auto& lowerBand = ctx.indicatorModel->GetBollLower();
-
-		auto bandPriceToY = [&](double price) -> int {
-			int py = ctx.priceChartTop + ctx.priceChartHeight - static_cast<int>(round((price - minPrice) * unitY));
-			return max(ctx.priceChartTop, min(py, ctx.priceChartTop + ctx.priceChartHeight));
-			};
-
-		auto drawBandLine = [&](const std::vector<double>& band, COLORREF color) {
-			CPen bandPen(PS_DASH, 1, color);
-			memDC.SelectObject(&bandPen);
-			bool first = true;
-			for (int i = 0; i < totalPoints; i++)
-			{
-				int globalIdx = ctx.startIndex + i;
-				if (globalIdx >= static_cast<int>(band.size()) || band[globalIdx] <= 0) continue;
-				int pointX = static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) * i) + static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) / 2);
-				int py = bandPriceToY(band[globalIdx]);
-				if (first)
-				{
-					memDC.MoveTo(pointX, py);
-					first = false;
-				}
-				else
-				{
-					memDC.LineTo(pointX, py);
-				}
-			}
-			};
-
-		drawBandLine(upperBand, COLOR_RED_UP);
-		drawBandLine(middleBand, RGB(0, 0, 230));
-		drawBandLine(lowerBand, COLOR_GREEN_DOWN);
-	}
+		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, false, hover.viewMode);
 
 	// 最高/最低价标签：日K图每根K线=一天，直接扫描当前可视范围内的极值
 	{
@@ -1777,12 +1764,12 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		CString sampleText;
 		if (!hover.timelinePriceTitleTip.IsEmpty())
 			sampleText = hover.timelinePriceTitleTip;
-		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
-			sampleText = _T("现:9999.99");
+		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
+			sampleText = _T("上:9999.99 下:9999.99");
 		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
-			sampleText = _T("净:9.9999 溢:+99.99%");
+			sampleText = _T("上:9999.99 下:9999.99 均:9999.99 溢:+99.99% 净:9.9999");
 		else if (ctx.priceTitleMode != PriceTitleMode::Default)
-			sampleText = _T("均:9999.99");
+			sampleText = _T("上:9999.99 下:9999.99 均:9999.99");
 		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
 			sampleText = _T("开:9999.99 收:9999.99");
 		else
@@ -1817,7 +1804,19 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			return COLOR_BLACK;
 			};
 
-		// 30分钟/5分钟列：在价格后附加相对开盘价的涨跌幅（+/-xx%）
+		// 取对应图最新（可视区间最后一个有效）布林轨数值
+		auto latestBollVal = [&](const std::vector<double>& seq) -> double {
+			if (!ctx.indicatorModel || seq.empty()) return 0.0;
+			int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
+			if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
+			for (int i = lastIdx; i >= 0; --i)
+			{
+				if (seq[i] > 0) return seq[i];
+			}
+			return 0.0;
+			};
+
+		// 30分钟/5分钟列：无布林数据回退时，在价格后附加相对开盘价的涨跌幅（+/-xx%）
 		STOCK::Price openPrice = ctx.realtimeData.openPrice;
 		if (openPrice <= 0 && !timelinePoint.empty())
 			openPrice = timelinePoint.front().openPrice;
@@ -1825,7 +1824,6 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			if (openPrice <= 0 || basePrice <= 0)
 				return;
 			double diff = static_cast<double>(basePrice) - openPrice;
-			//double rate = (static_cast<double>(basePrice) - openPrice) / openPrice * 100.0;
 			CString rateTxt;
 			if (diff >= 0)
 				rateTxt.Format(_T("+%.3f"), diff);
@@ -1835,44 +1833,84 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			items.push_back({ CString(), rateTxt, rateColor });
 			};
 
-		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
+		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
 		{
-			STOCK::Price curPrice = ctx.realtimeData.currentPrice;
-			items.push_back({ _T("现:"), CCommon::FormatFloat(curPrice), valueColor(curPrice) });
-			pushChangeRate(curPrice);
+			// 30分钟/5分钟列：展示对应图最新布林上轨、下轨值
+			bool hasBoll = false;
+			if (ctx.indicatorModel)
+			{
+				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+				if (bollUp > 0 && bollDn > 0)
+				{
+					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+					hasBoll = true;
+				}
+			}
+			// 无有效布林数据时回退：30分钟显示现价、5分钟显示均价
+			if (!hasBoll)
+			{
+				if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
+				{
+					STOCK::Price curPrice = ctx.realtimeData.currentPrice;
+					items.push_back({ _T("现:"), CCommon::FormatFloat(curPrice), valueColor(curPrice) });
+					pushChangeRate(curPrice);
+				}
+				else
+				{
+					bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
+					STOCK::Price avgPrice = isHovering ? hover.hoveredData.averagePrice
+						: (timelinePoint.empty() ? 0 : timelinePoint.back().averagePrice);
+					if (avgPrice <= 0)
+						avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
+					items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
+					pushChangeRate(avgPrice);
+				}
+			}
 		}
-		else if (ctx.priceTitleMode == PriceTitleMode::AverageOnly || !ctx.realtimeData.IsETF())
+		else
 		{
+			// 分时右列：上:xx 下:xx 均:xx 溢:xx 净:xx（ETF）；非ETF显示上/下/均
+			if (ctx.indicatorModel)
+			{
+				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+				if (bollUp > 0)
+					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+				if (bollDn > 0)
+					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+			}
+
 			bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
 			STOCK::Price avgPrice = isHovering ? hover.hoveredData.averagePrice
 				: (timelinePoint.empty() ? 0 : timelinePoint.back().averagePrice);
 			if (avgPrice <= 0)
 				avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
 			items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
-			if (ctx.priceTitleMode == PriceTitleMode::AverageOnly)
-				pushChangeRate(avgPrice);
-		}
-		else
-		{
-			// 溢价率：正红、负绿
-			double premRate = ctx.realtimeData.iopvPremiumRate;
-			CString premVal;
-			if (premRate >= 0)
-				premVal.Format(_T("+%.2f%%"), premRate);
-			else
-				premVal.Format(_T("%.2f%%"), premRate);
-			COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
-			items.push_back({ _T("溢:"), premVal, premColor });
 
-			// 净值：高于现价红、低于现价绿
-			COLORREF iopvColor = COLOR_BLACK;
-			if (ctx.realtimeData.iopv > ctx.realtimeData.currentPrice)
-				iopvColor = COLOR_RED_UP;
-			else if (ctx.realtimeData.iopv < ctx.realtimeData.currentPrice)
-				iopvColor = COLOR_GREEN_DOWN;
-			CString iopvVal;
-			iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
-			items.push_back({ _T("净:"), iopvVal, iopvColor });
+			if (ctx.realtimeData.IsETF())
+			{
+				// 溢价率：正红、负绿
+				double premRate = ctx.realtimeData.iopvPremiumRate;
+				CString premVal;
+				if (premRate >= 0)
+					premVal.Format(_T("+%.2f%%"), premRate);
+				else
+					premVal.Format(_T("%.2f%%"), premRate);
+				COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
+				items.push_back({ _T("溢:"), premVal, premColor });
+
+				// 净值：高于现价红、低于现价绿
+				COLORREF iopvColor = COLOR_BLACK;
+				if (ctx.realtimeData.iopv > ctx.realtimeData.currentPrice)
+					iopvColor = COLOR_RED_UP;
+				else if (ctx.realtimeData.iopv < ctx.realtimeData.currentPrice)
+					iopvColor = COLOR_GREEN_DOWN;
+				CString iopvVal;
+				iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
+				items.push_back({ _T("净:"), iopvVal, iopvColor });
+			}
 		}
 
 		// 右对齐绘制
