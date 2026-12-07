@@ -474,7 +474,12 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 		memDC.SelectObject(pOldPen);
 	}
 	//绘制价格文本
+	if (row.bFirst)
+	{
+		memDC.SetTextColor(RGB(255, 255, 255));
+	}
 	memDC.TextOut(x, y, row.strPrice);
+	memDC.SetTextColor(textColor);
 
 	if (row.bold && pOldFont)
 		memDC.SelectObject(pOldFont);
@@ -621,8 +626,9 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 	// 卖一背景色（仅当前价格=卖一时显示）
 	if (idx == 0 && book.IsCurrentPrice(price))
 	{
+		row.bFirst = true;
 		row.fillBackground = true;
-		row.backgroundColor = RGB(255, 200, 200);
+		row.backgroundColor = RGB(255, 27, 27);
 	}
 
 	row.orderRatio = book.GetOrderRowRatio(level.volume);
@@ -693,8 +699,9 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 	// 买一背景色（仅当前价格=买一时显示）
 	if (idx == 0 && book.IsCurrentPrice(price))
 	{
+		row.bFirst = true;
 		row.fillBackground = true;
-		row.backgroundColor = RGB(200, 255, 200);
+		row.backgroundColor = RGB(0, 205, 3);
 	}
 
 	row.orderRatio = book.GetOrderRowRatio(level.volume);

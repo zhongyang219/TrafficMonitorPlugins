@@ -34,7 +34,8 @@ public:
 private:
 	// 盘口行渲染数据（仅含显示样式，不含任何行情计算结果）
 	struct OrderBookRow
-	{		STOCK::Price IOPV{ 0.0 };  // 净值
+	{
+		STOCK::Price IOPV{ 0.0 };  // 净值
 		CString strPrice;	//价格
 		CString strVolume;	//挂单量
 		COLORREF volumeColor{ RGB(0,0,0) };  // 挂单量颜色
@@ -53,6 +54,7 @@ private:
 		double orderRatio{ 0.0 };  // 卖一/买一后方挂单量占比（0~1），用于绘制背景色
 		double sumVolRatio{ 0.0 };  // 累计买入与累计卖出成交量占比（0~1），用于绘制背景色
 		bool hasRemainQueue{ false };  // 该行显示剩余排队量（背景条用单色满宽，非红绿双色）
+		bool bFirst = false;		//是否为卖一或买一
 	};
 
 	// 布局上下文（由Draw计算，传递给各子函数）

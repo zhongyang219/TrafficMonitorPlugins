@@ -466,7 +466,7 @@ void CTimelineChart::DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
 		double bollDn = latestBandVal(lowerBand);
 		// 真实触轨电平（而非"进入函数即真"），用于边沿检测
 		// 加入 ±0.001 容差，价格贴近轨道时也算触发
-		const double kTouchTolerance = 0.001;
+		const double kTouchTolerance = 0.0;
 		bool upTouch = (curPrice > 0 && bollUp > 0 && curPrice >= bollUp - kTouchTolerance);
 		bool dnTouch = (curPrice > 0 && bollDn > 0 && curPrice <= bollDn + kTouchTolerance);
 
@@ -531,7 +531,7 @@ void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContex
 
 	// 均价线（点虚线，先画）
 	{
-		CPen avgLinePen(PS_SOLID, 1, RGB(255, 215, 0));
+		CPen avgLinePen(PS_SOLID, 1, RGB(153, 120, 1));
 		CPen* pOldAvgPen = memDC.SelectObject(&avgLinePen);
 		bool firstAvgPoint = true;
 		for (int i = 0; i < totalPoints; i++)
@@ -735,278 +735,278 @@ void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContex
 		}
 	}
 
-	// 绘制智能分析买卖点标记
-	{
-		auto stockData = g_data.GetStockData(hover.stockId);
-		if (stockData)
-		{
-			auto min30KLineObj = stockData->getMin30KLineData();
+	//// 绘制智能分析买卖点标记
+	//{
+	//	auto stockData = g_data.GetStockData(hover.stockId);
+	//	if (stockData)
+	//	{
+	//		auto min30KLineObj = stockData->getMin30KLineData();
 
-			if (min30KLineObj && min30KLineObj->data.size() >= 22)
-			{
-				std::vector<STOCK::Bar> bars30;
-				bars30.reserve(min30KLineObj->data.size());
-				for (const auto& kp : min30KLineObj->data) bars30.push_back(STOCK::Bar::FromKLinePoint(kp));
+	//		if (min30KLineObj && min30KLineObj->data.size() >= 22)
+	//		{
+	//			std::vector<STOCK::Bar> bars30;
+	//			bars30.reserve(min30KLineObj->data.size());
+	//			for (const auto& kp : min30KLineObj->data) bars30.push_back(STOCK::Bar::FromKLinePoint(kp));
 
-				auto buySignals = std::vector<bool>(totalPoints, false);
-				auto sellSignals = std::vector<bool>(totalPoints, false);
-				auto forbidSignals = std::vector<bool>(totalPoints, false);
-				auto buyReasons = std::vector<CString>(totalPoints);
-				auto sellReasons = std::vector<CString>(totalPoints);
-				auto noLabelSignals = std::vector<bool>(totalPoints, false);
+	//			auto buySignals = std::vector<bool>(totalPoints, false);
+	//			auto sellSignals = std::vector<bool>(totalPoints, false);
+	//			auto forbidSignals = std::vector<bool>(totalPoints, false);
+	//			auto buyReasons = std::vector<CString>(totalPoints);
+	//			auto sellReasons = std::vector<CString>(totalPoints);
+	//			auto noLabelSignals = std::vector<bool>(totalPoints, false);
 
-				if (hover.viewMode < UI_VIEW_MIN5_KLINE && ctx.fullTimeline && ctx.fullTimeline->size() >= 120)
-				{
-					std::vector<STOCK::Bar> bars1m = CSignalAnalyzer::ConvertTimelineToBars(*ctx.fullTimeline);
-					auto ar = CSignalAnalyzer::AnalyzeSignalAtFromTimeline(bars1m, bars30, static_cast<int>(bars1m.size()) - 1);
-					auto& allSignals = ar.batchSignals;
+	//			if (hover.viewMode < UI_VIEW_MIN5_KLINE && ctx.fullTimeline && ctx.fullTimeline->size() >= 120)
+	//			{
+	//				std::vector<STOCK::Bar> bars1m = CSignalAnalyzer::ConvertTimelineToBars(*ctx.fullTimeline);
+	//				auto ar = CSignalAnalyzer::AnalyzeSignalAtFromTimeline(bars1m, bars30, static_cast<int>(bars1m.size()) - 1);
+	//				auto& allSignals = ar.batchSignals;
 
-					int fullToVisibleOffset = ctx.startIndex;
+	//				int fullToVisibleOffset = ctx.startIndex;
 
-					std::vector<bool> filteredSignals(allSignals.size(), false);
-					{
-						int lastDrawnBuyBar = -10, lastDrawnSellBar = -10;
-						for (size_t i = 0; i < allSignals.size(); i++)
-						{
-							if (allSignals[i].isForbid) continue;
-							int bi = allSignals[i].barIndex;
-							if (allSignals[i].isBuy)
-							{
-								if (bi - lastDrawnBuyBar < 5)
-									filteredSignals[i] = true;
-								else
-									lastDrawnBuyBar = bi;
-							}
-							else
-							{
-								if (bi - lastDrawnSellBar < 5)
-									filteredSignals[i] = true;
-								else
-									lastDrawnSellBar = bi;
-							}
-						}
-					}
+	//				std::vector<bool> filteredSignals(allSignals.size(), false);
+	//				{
+	//					int lastDrawnBuyBar = -10, lastDrawnSellBar = -10;
+	//					for (size_t i = 0; i < allSignals.size(); i++)
+	//					{
+	//						if (allSignals[i].isForbid) continue;
+	//						int bi = allSignals[i].barIndex;
+	//						if (allSignals[i].isBuy)
+	//						{
+	//							if (bi - lastDrawnBuyBar < 5)
+	//								filteredSignals[i] = true;
+	//							else
+	//								lastDrawnBuyBar = bi;
+	//						}
+	//						else
+	//						{
+	//							if (bi - lastDrawnSellBar < 5)
+	//								filteredSignals[i] = true;
+	//							else
+	//								lastDrawnSellBar = bi;
+	//						}
+	//					}
+	//				}
 
-					for (size_t si = 0; si < allSignals.size(); si++)
-					{
-						const auto& sig = allSignals[si];
-						int k = sig.barIndex - fullToVisibleOffset;
-						if (k < 0 || k >= totalPoints) continue;
-						if (sig.isForbid)
-						{
-							forbidSignals[k] = true;
-							buySignals[k] = false;
-						}
-						else if (!forbidSignals[k] || !sig.isBuy)
-						{
-							if (sig.isBuy)
-							{
-								if (!forbidSignals[k])
-								{
-									buySignals[k] = true;
-									buyReasons[k] = sig.reason;
-									if (filteredSignals[si])
-										noLabelSignals[k] = true;
-								}
-							}
-							else
-							{
-								sellSignals[k] = true;
-								sellReasons[k] = sig.reason;
-								if (filteredSignals[si])
-									noLabelSignals[k] = true;
-							}
-						}
-					}
-				}
-				else if (hover.viewMode >= UI_VIEW_MIN5_KLINE)
-				{
-					auto min5KLineObj = stockData->getMin5KLineData();
-					if (min5KLineObj && min5KLineObj->data.size() >= 60)
-					{
-						std::string latestBarDate;
-						for (auto it5 = min5KLineObj->data.rbegin(); it5 != min5KLineObj->data.rend(); ++it5)
-						{
-							auto sp = it5->day.find(' ');
-							if (sp != std::string::npos)
-							{
-								latestBarDate = it5->day.substr(0, sp);
-								break;
-							}
-						}
+	//				for (size_t si = 0; si < allSignals.size(); si++)
+	//				{
+	//					const auto& sig = allSignals[si];
+	//					int k = sig.barIndex - fullToVisibleOffset;
+	//					if (k < 0 || k >= totalPoints) continue;
+	//					if (sig.isForbid)
+	//					{
+	//						forbidSignals[k] = true;
+	//						buySignals[k] = false;
+	//					}
+	//					else if (!forbidSignals[k] || !sig.isBuy)
+	//					{
+	//						if (sig.isBuy)
+	//						{
+	//							if (!forbidSignals[k])
+	//							{
+	//								buySignals[k] = true;
+	//								buyReasons[k] = sig.reason;
+	//								if (filteredSignals[si])
+	//									noLabelSignals[k] = true;
+	//							}
+	//						}
+	//						else
+	//						{
+	//							sellSignals[k] = true;
+	//							sellReasons[k] = sig.reason;
+	//							if (filteredSignals[si])
+	//								noLabelSignals[k] = true;
+	//						}
+	//					}
+	//				}
+	//			}
+	//			else if (hover.viewMode >= UI_VIEW_MIN5_KLINE)
+	//			{
+	//				auto min5KLineObj = stockData->getMin5KLineData();
+	//				if (min5KLineObj && min5KLineObj->data.size() >= 60)
+	//				{
+	//					std::string latestBarDate;
+	//					for (auto it5 = min5KLineObj->data.rbegin(); it5 != min5KLineObj->data.rend(); ++it5)
+	//					{
+	//						auto sp = it5->day.find(' ');
+	//						if (sp != std::string::npos)
+	//						{
+	//							latestBarDate = it5->day.substr(0, sp);
+	//							break;
+	//						}
+	//					}
 
-						std::vector<STOCK::Bar> bars5;
-						bars5.reserve(min5KLineObj->data.size());
-						for (const auto& kp : min5KLineObj->data) bars5.push_back(STOCK::Bar::FromKLinePoint(kp));
+	//					std::vector<STOCK::Bar> bars5;
+	//					bars5.reserve(min5KLineObj->data.size());
+	//					for (const auto& kp : min5KLineObj->data) bars5.push_back(STOCK::Bar::FromKLinePoint(kp));
 
-						auto ar = CSignalAnalyzer::AnalyzeSignalAt(bars5, bars30, static_cast<int>(bars5.size()) - 1);
-						auto& allSignals = ar.batchSignals;
+	//					auto ar = CSignalAnalyzer::AnalyzeSignalAt(bars5, bars30, static_cast<int>(bars5.size()) - 1);
+	//					auto& allSignals = ar.batchSignals;
 
-						std::vector<CSignalAnalyzer::SmartSignalPoint> signals;
-						for (const auto& sig : allSignals)
-						{
-							if (sig.barIndex < 0 || sig.barIndex >= static_cast<int>(min5KLineObj->data.size()))
-								continue;
-							if (!latestBarDate.empty())
-							{
-								const auto& bar5Time = min5KLineObj->data[sig.barIndex].day;
-								auto sp = bar5Time.find(' ');
-								if (sp != std::string::npos && bar5Time.substr(0, sp) != latestBarDate)
-									continue;
-							}
-							signals.push_back(sig);
-						}
+	//					std::vector<CSignalAnalyzer::SmartSignalPoint> signals;
+	//					for (const auto& sig : allSignals)
+	//					{
+	//						if (sig.barIndex < 0 || sig.barIndex >= static_cast<int>(min5KLineObj->data.size()))
+	//							continue;
+	//						if (!latestBarDate.empty())
+	//						{
+	//							const auto& bar5Time = min5KLineObj->data[sig.barIndex].day;
+	//							auto sp = bar5Time.find(' ');
+	//							if (sp != std::string::npos && bar5Time.substr(0, sp) != latestBarDate)
+	//								continue;
+	//						}
+	//						signals.push_back(sig);
+	//					}
 
-						std::map<std::string, int> timeIndexMap;
-						for (int k = 0; k < totalPoints; k++)
-						{
-							const auto& t = timelinePoint[k].time;
-							timeIndexMap[t] = k;
-							if (t.length() > 5 && t[5] == ':')
-								timeIndexMap[t.substr(0, 5)] = k;
-						}
+	//					std::map<std::string, int> timeIndexMap;
+	//					for (int k = 0; k < totalPoints; k++)
+	//					{
+	//						const auto& t = timelinePoint[k].time;
+	//						timeIndexMap[t] = k;
+	//						if (t.length() > 5 && t[5] == ':')
+	//							timeIndexMap[t.substr(0, 5)] = k;
+	//					}
 
-						std::set<int> klineFilteredBarIndices;
-						{
-							bool lastDirIsBuy = false;
-							bool hasLastDir = false;
-							int lastBarIdx = -1;
-							for (const auto& sig : signals)
-							{
-								if (sig.isForbid) { hasLastDir = false; continue; }
-								int bi = sig.barIndex;
-								if (bi == lastBarIdx) continue;
-								if (hasLastDir && sig.isBuy == lastDirIsBuy)
-									klineFilteredBarIndices.insert(bi);
-								else
-								{
-									lastDirIsBuy = sig.isBuy;
-									hasLastDir = true;
-								}
-								lastBarIdx = bi;
-							}
-						}
+	//					std::set<int> klineFilteredBarIndices;
+	//					{
+	//						bool lastDirIsBuy = false;
+	//						bool hasLastDir = false;
+	//						int lastBarIdx = -1;
+	//						for (const auto& sig : signals)
+	//						{
+	//							if (sig.isForbid) { hasLastDir = false; continue; }
+	//							int bi = sig.barIndex;
+	//							if (bi == lastBarIdx) continue;
+	//							if (hasLastDir && sig.isBuy == lastDirIsBuy)
+	//								klineFilteredBarIndices.insert(bi);
+	//							else
+	//							{
+	//								lastDirIsBuy = sig.isBuy;
+	//								hasLastDir = true;
+	//							}
+	//							lastBarIdx = bi;
+	//						}
+	//					}
 
-						for (const auto& sig : signals)
-						{
-							const auto& bar5Time = min5KLineObj->data[sig.barIndex].day;
-							std::string timeStr;
-							auto spacePos = bar5Time.find(' ');
-							if (spacePos != std::string::npos && bar5Time.length() > spacePos + 5)
-								timeStr = bar5Time.substr(spacePos + 1, 5);
-							else if (bar5Time.length() >= 5 && bar5Time[2] == ':')
-								timeStr = bar5Time.substr(0, 5);
-							else
-								timeStr = bar5Time;
+	//					for (const auto& sig : signals)
+	//					{
+	//						const auto& bar5Time = min5KLineObj->data[sig.barIndex].day;
+	//						std::string timeStr;
+	//						auto spacePos = bar5Time.find(' ');
+	//						if (spacePos != std::string::npos && bar5Time.length() > spacePos + 5)
+	//							timeStr = bar5Time.substr(spacePos + 1, 5);
+	//						else if (bar5Time.length() >= 5 && bar5Time[2] == ':')
+	//							timeStr = bar5Time.substr(0, 5);
+	//						else
+	//							timeStr = bar5Time;
 
-							auto it = timeIndexMap.find(timeStr);
-							if (it == timeIndexMap.end() && timeStr.length() >= 8)
-								it = timeIndexMap.find(timeStr.substr(0, 5));
-							if (it != timeIndexMap.end())
-							{
-								int k = it->second;
-								if (sig.isForbid)
-								{
-									forbidSignals[k] = true;
-									buySignals[k] = false;
-								}
-								else if (!forbidSignals[k] || !sig.isBuy)
-								{
-									if (sig.isBuy)
-									{
-										if (!forbidSignals[k])
-										{
-											buySignals[k] = true;
-											buyReasons[k] = sig.reason;
-											if (klineFilteredBarIndices.count(sig.barIndex))
-												noLabelSignals[k] = true;
-										}
-									}
-									else
-									{
-										sellSignals[k] = true;
-										sellReasons[k] = sig.reason;
-										if (klineFilteredBarIndices.count(sig.barIndex))
-											noLabelSignals[k] = true;
-									}
-								}
-							}
-						}
-					}
-				}
+	//						auto it = timeIndexMap.find(timeStr);
+	//						if (it == timeIndexMap.end() && timeStr.length() >= 8)
+	//							it = timeIndexMap.find(timeStr.substr(0, 5));
+	//						if (it != timeIndexMap.end())
+	//						{
+	//							int k = it->second;
+	//							if (sig.isForbid)
+	//							{
+	//								forbidSignals[k] = true;
+	//								buySignals[k] = false;
+	//							}
+	//							else if (!forbidSignals[k] || !sig.isBuy)
+	//							{
+	//								if (sig.isBuy)
+	//								{
+	//									if (!forbidSignals[k])
+	//									{
+	//										buySignals[k] = true;
+	//										buyReasons[k] = sig.reason;
+	//										if (klineFilteredBarIndices.count(sig.barIndex))
+	//											noLabelSignals[k] = true;
+	//									}
+	//								}
+	//								else
+	//								{
+	//									sellSignals[k] = true;
+	//									sellReasons[k] = sig.reason;
+	//									if (klineFilteredBarIndices.count(sig.barIndex))
+	//										noLabelSignals[k] = true;
+	//								}
+	//							}
+	//						}
+	//					}
+	//				}
+	//			}
 
-				const int dotR = g_data.RDPI(3);
-				const int labelOff = g_data.RDPI(8);
-				int oldBkMode = memDC.SetBkMode(TRANSPARENT);
-				auto drawSignalArrow = [&](int x, int fromY, int toY, COLORREF color) {
-					CPen pen(PS_SOLID, 1, color);
-					CPen* pOldP = memDC.SelectObject(&pen);
-					memDC.MoveTo(x, fromY);
-					memDC.LineTo(x, toY);
+	//			const int dotR = g_data.RDPI(3);
+	//			const int labelOff = g_data.RDPI(8);
+	//			int oldBkMode = memDC.SetBkMode(TRANSPARENT);
+	//			auto drawSignalArrow = [&](int x, int fromY, int toY, COLORREF color) {
+	//				CPen pen(PS_SOLID, 1, color);
+	//				CPen* pOldP = memDC.SelectObject(&pen);
+	//				memDC.MoveTo(x, fromY);
+	//				memDC.LineTo(x, toY);
 
-					int dir = (toY >= fromY) ? 1 : -1;
-					int arrowLen = g_data.RDPI(4);
-					int arrowHalf = g_data.RDPI(3);
-					memDC.MoveTo(x, toY);
-					memDC.LineTo(x - arrowHalf, toY - dir * arrowLen);
-					memDC.MoveTo(x, toY);
-					memDC.LineTo(x + arrowHalf, toY - dir * arrowLen);
-					memDC.SelectObject(pOldP);
-					};
+	//				int dir = (toY >= fromY) ? 1 : -1;
+	//				int arrowLen = g_data.RDPI(4);
+	//				int arrowHalf = g_data.RDPI(3);
+	//				memDC.MoveTo(x, toY);
+	//				memDC.LineTo(x - arrowHalf, toY - dir * arrowLen);
+	//				memDC.MoveTo(x, toY);
+	//				memDC.LineTo(x + arrowHalf, toY - dir * arrowLen);
+	//				memDC.SelectObject(pOldP);
+	//				};
 
-				for (int i = 0; i < totalPoints; i++)
-				{
-					if (!buySignals[i] && !sellSignals[i] && !forbidSignals[i])
-						continue;
-					if (i >= static_cast<int>(dataPoints.size()))
-						continue;
+	//			for (int i = 0; i < totalPoints; i++)
+	//			{
+	//				if (!buySignals[i] && !sellSignals[i] && !forbidSignals[i])
+	//					continue;
+	//				if (i >= static_cast<int>(dataPoints.size()))
+	//					continue;
 
-					int ptX = dataPoints[i].x;
-					int ptY = ctx.priceChartTop + ctx.priceChartHeight - dataPoints[i].y;
+	//				int ptX = dataPoints[i].x;
+	//				int ptY = ctx.priceChartTop + ctx.priceChartHeight - dataPoints[i].y;
 
-					if (buySignals[i])
-					{
-						CBrush brush(COLOR_GREEN_DOWN);
-						CPen pen(PS_SOLID, 1, COLOR_GREEN_DOWN);
-						CBrush* pOldB = memDC.SelectObject(&brush);
-						CPen* pOldP = memDC.SelectObject(&pen);
-						memDC.Ellipse(ptX - dotR, ptY - dotR, ptX + dotR, ptY + dotR);
-						if (!noLabelSignals[i])
-						{
-							memDC.SetTextColor(COLOR_GREEN_DOWN);
-							CString label = buyReasons[i].IsEmpty() ? _T("B") : buyReasons[i];
-							CSize sz = memDC.GetTextExtent(label);
-							int labelY = ptY + dotR + labelOff;
-							memDC.TextOut(ptX - sz.cx / 2, labelY, label);
-							drawSignalArrow(ptX, labelY, ptY + dotR, COLOR_GREEN_DOWN);
-						}
-						memDC.SelectObject(pOldB);
-						memDC.SelectObject(pOldP);
-					}
-					else if (sellSignals[i])
-					{
-						CBrush brush(COLOR_RED_UP);
-						CPen pen(PS_SOLID, 1, COLOR_RED_UP);
-						CBrush* pOldB = memDC.SelectObject(&brush);
-						CPen* pOldP = memDC.SelectObject(&pen);
-						memDC.Ellipse(ptX - dotR, ptY - dotR, ptX + dotR, ptY + dotR);
-						if (!noLabelSignals[i])
-						{
-							memDC.SetTextColor(COLOR_RED_UP);
-							CString label = sellReasons[i].IsEmpty() ? _T("S") : sellReasons[i];
-							CSize sz = memDC.GetTextExtent(label);
-							int labelY = ptY - dotR - labelOff - sz.cy;
-							memDC.TextOut(ptX - sz.cx / 2, labelY, label);
-							drawSignalArrow(ptX, labelY + sz.cy, ptY - dotR, COLOR_RED_UP);
-						}
-						memDC.SelectObject(pOldB);
-						memDC.SelectObject(pOldP);
-					}
-				}
-				memDC.SetBkMode(oldBkMode);
-			}
-		}
-	}
+	//				if (buySignals[i])
+	//				{
+	//					CBrush brush(COLOR_GREEN_DOWN);
+	//					CPen pen(PS_SOLID, 1, COLOR_GREEN_DOWN);
+	//					CBrush* pOldB = memDC.SelectObject(&brush);
+	//					CPen* pOldP = memDC.SelectObject(&pen);
+	//					memDC.Ellipse(ptX - dotR, ptY - dotR, ptX + dotR, ptY + dotR);
+	//					if (!noLabelSignals[i])
+	//					{
+	//						memDC.SetTextColor(COLOR_GREEN_DOWN);
+	//						CString label = buyReasons[i].IsEmpty() ? _T("B") : buyReasons[i];
+	//						CSize sz = memDC.GetTextExtent(label);
+	//						int labelY = ptY + dotR + labelOff;
+	//						memDC.TextOut(ptX - sz.cx / 2, labelY, label);
+	//						drawSignalArrow(ptX, labelY, ptY + dotR, COLOR_GREEN_DOWN);
+	//					}
+	//					memDC.SelectObject(pOldB);
+	//					memDC.SelectObject(pOldP);
+	//				}
+	//				else if (sellSignals[i])
+	//				{
+	//					CBrush brush(COLOR_RED_UP);
+	//					CPen pen(PS_SOLID, 1, COLOR_RED_UP);
+	//					CBrush* pOldB = memDC.SelectObject(&brush);
+	//					CPen* pOldP = memDC.SelectObject(&pen);
+	//					memDC.Ellipse(ptX - dotR, ptY - dotR, ptX + dotR, ptY + dotR);
+	//					if (!noLabelSignals[i])
+	//					{
+	//						memDC.SetTextColor(COLOR_RED_UP);
+	//						CString label = sellReasons[i].IsEmpty() ? _T("S") : sellReasons[i];
+	//						CSize sz = memDC.GetTextExtent(label);
+	//						int labelY = ptY - dotR - labelOff - sz.cy;
+	//						memDC.TextOut(ptX - sz.cx / 2, labelY, label);
+	//						drawSignalArrow(ptX, labelY + sz.cy, ptY - dotR, COLOR_RED_UP);
+	//					}
+	//					memDC.SelectObject(pOldB);
+	//					memDC.SelectObject(pOldP);
+	//				}
+	//			}
+	//			memDC.SetBkMode(oldBkMode);
+	//		}
+	//	}
+	//}
 }
 
 void CTimelineChart::DrawTimelineHoverOverlay(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
@@ -1450,131 +1450,131 @@ void CTimelineChart::DrawMin5KLinePriceChart(CDC& memDC, const TimelineDrawConte
 	}
 
 	// 智能分析买卖点标记（仅5分钟K线模式）
-	if (hover.viewMode == UI_VIEW_MIN5_KLINE)
-	{
-		auto stockData = g_data.GetStockData(hover.stockId);
-		if (stockData)
-		{
-			auto min5KLineObj = stockData->getMin5KLineData();
-			auto min30KLineObj = stockData->getMin30KLineData();
-			if (min5KLineObj && min5KLineObj->data.size() >= 120 &&
-				min30KLineObj && min30KLineObj->data.size() >= 22)
-			{
-				std::vector<STOCK::Bar> bars5, bars30;
-				bars5.reserve(min5KLineObj->data.size());
-				for (const auto& kp : min5KLineObj->data) bars5.push_back(STOCK::Bar::FromKLinePoint(kp));
-				bars30.reserve(min30KLineObj->data.size());
-				for (const auto& kp : min30KLineObj->data) bars30.push_back(STOCK::Bar::FromKLinePoint(kp));
+	///*if (hover.viewMode == UI_VIEW_MIN5_KLINE)
+	//{
+	//	auto stockData = g_data.GetStockData(hover.stockId);
+	//	if (stockData)
+	//	{
+	//		auto min5KLineObj = stockData->getMin5KLineData();
+	//		auto min30KLineObj = stockData->getMin30KLineData();
+	//		if (min5KLineObj && min5KLineObj->data.size() >= 120 &&
+	//			min30KLineObj && min30KLineObj->data.size() >= 22)
+	//		{
+	//			std::vector<STOCK::Bar> bars5, bars30;
+	//			bars5.reserve(min5KLineObj->data.size());
+	//			for (const auto& kp : min5KLineObj->data) bars5.push_back(STOCK::Bar::FromKLinePoint(kp));
+	//			bars30.reserve(min30KLineObj->data.size());
+	//			for (const auto& kp : min30KLineObj->data) bars30.push_back(STOCK::Bar::FromKLinePoint(kp));
 
-				auto ar = CSignalAnalyzer::AnalyzeSignalAt(bars5, bars30, static_cast<int>(bars5.size()) - 1);
-				auto& signals = ar.batchSignals;
+	//			auto ar = CSignalAnalyzer::AnalyzeSignalAt(bars5, bars30, static_cast<int>(bars5.size()) - 1);
+	//			auto& signals = ar.batchSignals;
 
-				std::set<int> kline5FilteredBarIndices;
-				{
-					bool lastDirIsBuy = false;
-					bool hasLastDir = false;
-					int lastBarIdx = -1;
-					for (const auto& sig : signals)
-					{
-						if (sig.isForbid) { hasLastDir = false; continue; }
-						int bi = sig.barIndex;
-						if (bi == lastBarIdx) continue;
-						if (hasLastDir && sig.isBuy == lastDirIsBuy)
-							kline5FilteredBarIndices.insert(bi);
-						else
-						{
-							lastDirIsBuy = sig.isBuy;
-							hasLastDir = true;
-						}
-						lastBarIdx = bi;
-					}
-				}
+	//			std::set<int> kline5FilteredBarIndices;
+	//			{
+	//				bool lastDirIsBuy = false;
+	//				bool hasLastDir = false;
+	//				int lastBarIdx = -1;
+	//				for (const auto& sig : signals)
+	//				{
+	//					if (sig.isForbid) { hasLastDir = false; continue; }
+	//					int bi = sig.barIndex;
+	//					if (bi == lastBarIdx) continue;
+	//					if (hasLastDir && sig.isBuy == lastDirIsBuy)
+	//						kline5FilteredBarIndices.insert(bi);
+	//					else
+	//					{
+	//						lastDirIsBuy = sig.isBuy;
+	//						hasLastDir = true;
+	//					}
+	//					lastBarIdx = bi;
+	//				}
+	//			}
 
-				int oldBkMode = memDC.SetBkMode(TRANSPARENT);
-				auto drawSignalArrow = [&](int x, int fromY, int toY, COLORREF color) {
-					CPen pen(PS_SOLID, 1, color);
-					CPen* pOldP = memDC.SelectObject(&pen);
-					memDC.MoveTo(x, fromY);
-					memDC.LineTo(x, toY);
+	//			int oldBkMode = memDC.SetBkMode(TRANSPARENT);
+	//			auto drawSignalArrow = [&](int x, int fromY, int toY, COLORREF color) {
+	//				CPen pen(PS_SOLID, 1, color);
+	//				CPen* pOldP = memDC.SelectObject(&pen);
+	//				memDC.MoveTo(x, fromY);
+	//				memDC.LineTo(x, toY);
 
-					int dir = (toY >= fromY) ? 1 : -1;
-					int arrowLen = g_data.RDPI(4);
-					int arrowHalf = g_data.RDPI(3);
-					memDC.MoveTo(x, toY);
-					memDC.LineTo(x - arrowHalf, toY - dir * arrowLen);
-					memDC.MoveTo(x, toY);
-					memDC.LineTo(x + arrowHalf, toY - dir * arrowLen);
-					memDC.SelectObject(pOldP);
-					};
+	//				int dir = (toY >= fromY) ? 1 : -1;
+	//				int arrowLen = g_data.RDPI(4);
+	//				int arrowHalf = g_data.RDPI(3);
+	//				memDC.MoveTo(x, toY);
+	//				memDC.LineTo(x - arrowHalf, toY - dir * arrowLen);
+	//				memDC.MoveTo(x, toY);
+	//				memDC.LineTo(x + arrowHalf, toY - dir * arrowLen);
+	//				memDC.SelectObject(pOldP);
+	//				};
 
-				for (const auto& sig : signals)
-				{
-					int klineIdx = sig.barIndex;
-					if (klineIdx < klineStartIdx || klineIdx >= klineEndIdx)
-						continue;
+	//			for (const auto& sig : signals)
+	//			{
+	//				int klineIdx = sig.barIndex;
+	//				if (klineIdx < klineStartIdx || klineIdx >= klineEndIdx)
+	//					continue;
 
-					int visibleIdx = klineIdx - klineStartIdx;
-					int barX = static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) * visibleIdx) + static_cast<int>(barTotalWidth / 2);
+	//				int visibleIdx = klineIdx - klineStartIdx;
+	//				int barX = static_cast<int>(ctx.chartWidth / static_cast<float>(totalPoints) * visibleIdx) + static_cast<int>(barTotalWidth / 2);
 
-					if (sig.isForbid)
-					{
-						int barY = priceToY(klineData[klineIdx].close);
-						CPen pen(PS_SOLID, 2, COLOR_GRAY_TEXT);
-						CPen* pOldP = memDC.SelectObject(&pen);
-						int r = g_data.RDPI(3);
-						memDC.MoveTo(barX - r, barY - r); memDC.LineTo(barX + r, barY + r);
-						memDC.MoveTo(barX + r, barY - r); memDC.LineTo(barX - r, barY + r);
-						memDC.SelectObject(pOldP);
-						continue;
-					}
+	//				if (sig.isForbid)
+	//				{
+	//					int barY = priceToY(klineData[klineIdx].close);
+	//					CPen pen(PS_SOLID, 2, COLOR_GRAY_TEXT);
+	//					CPen* pOldP = memDC.SelectObject(&pen);
+	//					int r = g_data.RDPI(3);
+	//					memDC.MoveTo(barX - r, barY - r); memDC.LineTo(barX + r, barY + r);
+	//					memDC.MoveTo(barX + r, barY - r); memDC.LineTo(barX - r, barY + r);
+	//					memDC.SelectObject(pOldP);
+	//					continue;
+	//				}
 
-					if (sig.isBuy)
-					{
-						int barY = priceToY(klineData[klineIdx].low) + g_data.RDPI(2);
-						CBrush brush(COLOR_GREEN_DOWN);
-						CPen pen(PS_SOLID, 1, COLOR_GREEN_DOWN);
-						CBrush* pOldB = memDC.SelectObject(&brush);
-						CPen* pOldP = memDC.SelectObject(&pen);
-						int r = g_data.RDPI(3);
-						int labelOff = g_data.RDPI(8);
-						memDC.Ellipse(barX - r, barY, barX + r, barY + 2 * r);
-						if (!kline5FilteredBarIndices.count(klineIdx))
-						{
-							memDC.SetTextColor(COLOR_GREEN_DOWN);
-							CSize sz = memDC.GetTextExtent(sig.reason);
-							int labelY = barY + 2 * r + labelOff;
-							memDC.TextOut(barX - sz.cx / 2, labelY, sig.reason);
-							drawSignalArrow(barX, labelY, barY + 2 * r, COLOR_GREEN_DOWN);
-						}
-						memDC.SelectObject(pOldB);
-						memDC.SelectObject(pOldP);
-					}
-					else
-					{
-						int barY = priceToY(klineData[klineIdx].high) - g_data.RDPI(2);
-						CBrush brush(COLOR_RED_UP);
-						CPen pen(PS_SOLID, 1, COLOR_RED_UP);
-						CBrush* pOldB = memDC.SelectObject(&brush);
-						CPen* pOldP = memDC.SelectObject(&pen);
-						int r = g_data.RDPI(3);
-						int labelOff = g_data.RDPI(8);
-						memDC.Ellipse(barX - r, barY - 2 * r, barX + r, barY);
-						if (!kline5FilteredBarIndices.count(klineIdx))
-						{
-							memDC.SetTextColor(COLOR_RED_UP);
-							CSize sz = memDC.GetTextExtent(sig.reason);
-							int labelY = barY - 2 * r - sz.cy - labelOff;
-							memDC.TextOut(barX - sz.cx / 2, labelY, sig.reason);
-							drawSignalArrow(barX, labelY + sz.cy, barY - 2 * r, COLOR_RED_UP);
-						}
-						memDC.SelectObject(pOldB);
-						memDC.SelectObject(pOldP);
-					}
-				}
-				memDC.SetBkMode(oldBkMode);
-			}
-		}
-	}
+	//				if (sig.isBuy)
+	//				{
+	//					int barY = priceToY(klineData[klineIdx].low) + g_data.RDPI(2);
+	//					CBrush brush(COLOR_GREEN_DOWN);
+	//					CPen pen(PS_SOLID, 1, COLOR_GREEN_DOWN);
+	//					CBrush* pOldB = memDC.SelectObject(&brush);
+	//					CPen* pOldP = memDC.SelectObject(&pen);
+	//					int r = g_data.RDPI(3);
+	//					int labelOff = g_data.RDPI(8);
+	//					memDC.Ellipse(barX - r, barY, barX + r, barY + 2 * r);
+	//					if (!kline5FilteredBarIndices.count(klineIdx))
+	//					{
+	//						memDC.SetTextColor(COLOR_GREEN_DOWN);
+	//						CSize sz = memDC.GetTextExtent(sig.reason);
+	//						int labelY = barY + 2 * r + labelOff;
+	//						memDC.TextOut(barX - sz.cx / 2, labelY, sig.reason);
+	//						drawSignalArrow(barX, labelY, barY + 2 * r, COLOR_GREEN_DOWN);
+	//					}
+	//					memDC.SelectObject(pOldB);
+	//					memDC.SelectObject(pOldP);
+	//				}
+	//				else
+	//				{
+	//					int barY = priceToY(klineData[klineIdx].high) - g_data.RDPI(2);
+	//					CBrush brush(COLOR_RED_UP);
+	//					CPen pen(PS_SOLID, 1, COLOR_RED_UP);
+	//					CBrush* pOldB = memDC.SelectObject(&brush);
+	//					CPen* pOldP = memDC.SelectObject(&pen);
+	//					int r = g_data.RDPI(3);
+	//					int labelOff = g_data.RDPI(8);
+	//					memDC.Ellipse(barX - r, barY - 2 * r, barX + r, barY);
+	//					if (!kline5FilteredBarIndices.count(klineIdx))
+	//					{
+	//						memDC.SetTextColor(COLOR_RED_UP);
+	//						CSize sz = memDC.GetTextExtent(sig.reason);
+	//						int labelY = barY - 2 * r - sz.cy - labelOff;
+	//						memDC.TextOut(barX - sz.cx / 2, labelY, sig.reason);
+	//						drawSignalArrow(barX, labelY + sz.cy, barY - 2 * r, COLOR_RED_UP);
+	//					}
+	//					memDC.SelectObject(pOldB);
+	//					memDC.SelectObject(pOldP);
+	//				}
+	//			}
+	//			memDC.SetBkMode(oldBkMode);
+	//		}
+	//	}
+	//}*/
 }
 
 void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
@@ -1765,17 +1765,18 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		if (!hover.timelinePriceTitleTip.IsEmpty())
 			sampleText = hover.timelinePriceTitleTip;
 		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
-			sampleText = _T("上:9999.99 下:9999.99");
+			sampleText = _T("上:9999.99中:9999.99下:9999.99");
 		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
-			sampleText = _T("上:9999.99 下:9999.99 均:9999.99 溢:+99.99% 净:9.9999");
+			sampleText = _T("上:9999.99下:9999.99    溢:+99.99%净:9.9999");
 		else if (ctx.priceTitleMode != PriceTitleMode::Default)
-			sampleText = _T("上:9999.99 下:9999.99 均:9999.99");
+			sampleText = _T("上:9999.99中:9999.99下:9999.99 均:9999.99");
 		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
-			sampleText = _T("开:9999.99 收:9999.99");
+			sampleText = _T("开:9999.99收:9999.99上:9999.99中:9999.99下:9999.99");
+		else if (hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
+			sampleText = _T("现:9999.99上:9999.99中:9999.99下:9999.99 净:9.9999 溢:+99.99%");
 		else
 			sampleText = _T("现:9999.99 净:9.9999 溢:+99.99%");
-		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
-			9, 110))
+		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont, 9, 118))
 			memDC.SelectObject(&titleFitFont);
 	}
 
@@ -1840,10 +1841,13 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			if (ctx.indicatorModel)
 			{
 				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+				double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
 				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
 				if (bollUp > 0 && bollDn > 0)
 				{
 					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+					if (bollMid > 0)
+						items.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 					hasBoll = true;
 				}
@@ -1875,19 +1879,21 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			if (ctx.indicatorModel)
 			{
 				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+
 				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
 				if (bollUp > 0)
 					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+
 				if (bollDn > 0)
 					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 			}
 
-			bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
+			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
 			STOCK::Price avgPrice = isHovering ? hover.hoveredData.averagePrice
 				: (timelinePoint.empty() ? 0 : timelinePoint.back().averagePrice);
 			if (avgPrice <= 0)
 				avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
-			items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
+			items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });*/
 
 			if (ctx.realtimeData.IsETF())
 			{
@@ -1899,14 +1905,10 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				else
 					premVal.Format(_T("%.2f%%"), premRate);
 				COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
-				items.push_back({ _T("溢:"), premVal, premColor });
+				items.push_back({ _T("    溢:"), premVal, premColor });
 
 				// 净值：高于现价红、低于现价绿
-				COLORREF iopvColor = COLOR_BLACK;
-				if (ctx.realtimeData.iopv > ctx.realtimeData.currentPrice)
-					iopvColor = COLOR_RED_UP;
-				else if (ctx.realtimeData.iopv < ctx.realtimeData.currentPrice)
-					iopvColor = COLOR_GREEN_DOWN;
+				COLORREF iopvColor = COLOR_BG_PURPLE;
 				CString iopvVal;
 				iopvVal.Format(_T("%.4f"), ctx.realtimeData.iopv);
 				items.push_back({ _T("净:"), iopvVal, iopvColor });
@@ -1973,6 +1975,48 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 			drawKLineLabel(_T("开:"), kp.open, COLOR_BLACK, (kp.open >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 			drawKLineLabel(_T("收:"), kp.close, COLOR_BLACK, (kp.close >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
+
+			// 右侧：布林带实时上/中/下轨（红/蓝/绿）
+			if (ctx.indicatorModel)
+			{
+				auto latestBollVal = [&](const std::vector<double>& seq) -> double {
+					if (seq.empty()) return 0.0;
+					int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
+					if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
+					for (int i = lastIdx; i >= 0; --i)
+						if (seq[i] > 0) return seq[i];
+					return 0.0;
+					};
+				double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+				double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
+				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+
+				struct BollTitleItem { CString label; CString value; COLORREF color; };
+				std::vector<BollTitleItem> bollItems;
+				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+				if (bollMid > 0) bollItems.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+				if (bollDn > 0)  bollItems.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+
+				const int gap = g_data.RDPI(4);
+				int totalWidth = 0;
+				for (size_t i = 0; i < bollItems.size(); i++)
+				{
+					totalWidth += memDC.GetTextExtent(bollItems[i].label).cx + memDC.GetTextExtent(bollItems[i].value).cx;
+					if (i + 1 < bollItems.size()) totalWidth += gap;
+				}
+				int rightX = ctx.chartWidth - gap - totalWidth;
+				for (const auto& item : bollItems)
+				{
+					memDC.SetTextColor(COLOR_BLACK);
+					CSize ls = memDC.GetTextExtent(item.label);
+					memDC.TextOut(rightX, centerY - ls.cy / 2, item.label);
+					rightX += ls.cx;
+					memDC.SetTextColor(item.color);
+					CSize vs = memDC.GetTextExtent(item.value);
+					memDC.TextOut(rightX, centerY - vs.cy / 2, item.value);
+					rightX += vs.cx + gap;
+				}
+			}
 		}
 	}
 	else if ((hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE) && ctx.klineData && !ctx.klineData->empty())
@@ -2010,6 +2054,49 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
 
+		// 布林带实时上/中/下轨（红/蓝/绿），置于右侧 溢/净（或均）数值的左侧
+		struct BollTitleItem { CString label; CString value; COLORREF color; };
+		std::vector<BollTitleItem> bollItems;
+		if (ctx.indicatorModel)
+		{
+			auto latestBollVal = [&](const std::vector<double>& seq) -> double {
+				if (seq.empty()) return 0.0;
+				int lastIdx = ctx.startIndex + ctx.visibleCount - 1;
+				if (lastIdx >= static_cast<int>(seq.size())) lastIdx = static_cast<int>(seq.size()) - 1;
+				for (int i = lastIdx; i >= 0; --i)
+					if (seq[i] > 0) return seq[i];
+				return 0.0;
+				};
+			double bollUp = latestBollVal(ctx.indicatorModel->GetBollUpper());
+			double bollMid = latestBollVal(ctx.indicatorModel->GetBollMid());
+			double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
+			if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+			if (bollMid > 0) bollItems.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+			if (bollDn > 0)  bollItems.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+		}
+		const int titleGap = g_data.RDPI(4);
+		int bollWidth = 0;
+		for (size_t i = 0; i < bollItems.size(); i++)
+		{
+			bollWidth += memDC.GetTextExtent(bollItems[i].label).cx + memDC.GetTextExtent(bollItems[i].value).cx;
+			if (i + 1 < bollItems.size()) bollWidth += titleGap;
+		}
+		int bollExtra = bollWidth > 0 ? bollWidth + titleGap : 0;
+		auto drawBollItems = [&](int startX) {
+			int x = startX;
+			for (const auto& item : bollItems)
+			{
+				memDC.SetTextColor(COLOR_BLACK);
+				CSize ls = memDC.GetTextExtent(item.label);
+				memDC.TextOut(x, centerY - ls.cy / 2, item.label);
+				x += ls.cx;
+				memDC.SetTextColor(item.color);
+				CSize vs = memDC.GetTextExtent(item.value);
+				memDC.TextOut(x, centerY - vs.cy / 2, item.value);
+				x += vs.cx + titleGap;
+			}
+			};
+
 		// 右侧：ETF显示净:xx 溢:+/-xx%，股票显示均:xx
 		if (ctx.realtimeData.IsETF())
 		{
@@ -2025,7 +2112,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CSize iopvLs = memDC.GetTextExtent(iopvLabel);
 			CSize iopvVs = memDC.GetTextExtent(iopvVal);
 
-			CString premLabel = _T(" 溢:");
+			CString premLabel = _T("溢:");
 			CString premVal;
 			double premRate = ctx.realtimeData.iopvPremiumRate;
 			if (premRate >= 0)
@@ -2036,7 +2123,9 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CSize premLs = memDC.GetTextExtent(premLabel);
 			CSize premVs = memDC.GetTextExtent(premVal);
 
-			int rightX = ctx.chartWidth - g_data.RDPI(4) - iopvLs.cx - iopvVs.cx - premLs.cx - premVs.cx;
+			int rightX = ctx.chartWidth - g_data.RDPI(4) - iopvLs.cx - iopvVs.cx - premLs.cx - premVs.cx - bollExtra;
+			drawBollItems(rightX);
+			rightX += bollExtra;
 			memDC.SetTextColor(COLOR_BLACK);
 			memDC.TextOut(rightX, centerY - premLs.cy / 2, premLabel);
 			rightX += premLs.cx;
@@ -2056,7 +2145,9 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			COLORREF avgColor = cmpPrevClose(dispAvgPrice);
 			CSize avgLs = memDC.GetTextExtent(avgLabel);
 			CSize avgVs = memDC.GetTextExtent(avgVal);
-			int rightX = ctx.chartWidth - g_data.RDPI(4) - avgLs.cx - avgVs.cx;
+			int rightX = ctx.chartWidth - g_data.RDPI(4) - avgLs.cx - avgVs.cx - bollExtra;
+			drawBollItems(rightX);
+			rightX += bollExtra;
 			memDC.SetTextColor(COLOR_BLACK);
 			memDC.TextOut(rightX, centerY - avgLs.cy / 2, avgLabel);
 			rightX += avgLs.cx;
@@ -2113,7 +2204,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CSize iopvLs = memDC.GetTextExtent(iopvLabel);
 			CSize iopvVs = memDC.GetTextExtent(iopvVal);
 
-			CString premLabel = _T(" 溢:");
+			CString premLabel = _T("溢:");
 			CString premVal;
 			double premRate = ctx.realtimeData.iopvPremiumRate;
 			if (premRate >= 0)

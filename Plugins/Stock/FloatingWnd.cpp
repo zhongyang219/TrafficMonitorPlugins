@@ -21,9 +21,9 @@
 // 大盘指数优先级列表与 GetStockPriority 已移至 Stock.h/Stock.cpp，供各模块共享
 
 // 颜色常量已移至 ChartColors.h，供各图表模块共享
-const int s_timeLineCount = 26;
-const int s_5minCount = 18;
-const int s_30minCount = 12;
+const int s_timeLineCount = 25;
+const int s_5minCount = 16;
+const int s_30minCount = 16;
 
 void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLeft, int chartTop, int chartWidth, int chartHeight,
 	STOCK::Price price, bool isHigh, COLORREF color)
@@ -97,9 +97,9 @@ struct SplitTimelineColumns
 static SplitTimelineColumns CalcSplitTimelineColumns(int chartWidth)
 {
 	SplitTimelineColumns cols;
-	cols.w[0] = chartWidth * 3 / 12;
+	cols.w[0] = chartWidth * 2 / 7;
 	cols.x[1] = cols.w[0];
-	cols.w[1] = chartWidth * 4 / 12;
+	cols.w[1] = chartWidth * 2 / 7;
 	cols.x[2] = cols.x[1] + cols.w[1];
 	cols.w[2] = chartWidth - cols.x[2];
 	return cols;
