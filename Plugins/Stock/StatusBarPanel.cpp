@@ -286,13 +286,13 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 	int availW = w - g_data.RDPI(180);
 
 	const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
-	const int COL_GAP = 3;   // 相邻关联股票背景之间的空隙(px)
+	const int COL_GAP = 6;   // 相邻关联股票背景之间的空隙(px)
 
 	// 关联股票背景列：按可用宽度均分铺满整个关联标题栏（右侧不留大片空白），列间固定空 3px
 	int bgColWidth = 0;
 	if (relatedCount > 0)
 	{
-		bgColWidth = availW / relatedCount - COL_GAP;
+		bgColWidth = availW / relatedCount - COL_GAP + 1;
 		if (bgColWidth < g_data.RDPI(20))
 			bgColWidth = g_data.RDPI(20);
 	}
@@ -324,60 +324,50 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			int changeW = memDC.GetTextExtent(changeStr).cx;
 			int trendW = hasTrend ? (memDC.GetTextExtent(strTrend).cx + GAP) : 0;
 
-			// 背景绘制：固定宽度铺满本列（列间已留 2px 空隙），按当日最低/最高/当前涨跌幅分两段
-			// 最低→当前 画红色，当前→最高 画绿色；深浅沿用原有 3/5/10 阈值
-			// 不再有"3%以内无背景"的区间：任何涨跌幅都有背景色
-			// 数字仍只显示当前涨跌幅，不显示最低/最高
+			// 背景绘制：整列铺满单一色系——当前涨跌幅为正整条用红色系，为负整条用绿色系
+			// 深浅仍按原有 3/6/10 阈值处理；当日有区间时，在当前涨跌幅所在位置画一条白色分界线
 			int bgX = colX;
 			int bgW = bgColWidth;
 
 			RelatedDiffRange range = g_data.GetRelatedDiffRange(ctx.relatedCodes[i]);
 
-			// 颜色深浅由当前涨跌幅与当日最低/最高的差值决定：
-			// rise = 当前 - 最低（红段），fall = 最高 - 当前（绿段）
-			double rise = diffPercent - range.minVal;
-			double fall = range.maxVal - diffPercent;
-			if (rise < 0.0) rise = 0.0;
-			if (fall < 0.0) fall = 0.0;
-
-			// 文字与箭头颜色：取 rise/fall 中较大的差值，<=3% 黑色，>3% 白色
-			COLORREF textColor = (max(rise, fall) <= 3.0) ? RGB(0, 0, 0) : RGB(255, 255, 255);
-
-			if (bgW > 0 && range.maxVal > range.minVal)
+			// 颜色深浅由当前涨跌幅按原有 3/6 阈值分档；正负决定红/绿色系
+			double absDiff = std::abs(diffPercent);
+			bool darkBg = false;
+			COLORREF bgColor = COLOR_LIGHT_RED_BG;
+			if (diffPercent >= 0.0)
 			{
-				// 红色段深浅由 (当前 - 最低) 决定：>=6 紫，>=3 红，>=0 浅红
-				COLORREF redColor = (rise >= 6.0) ? COLOR_BG_PURPLE
-					: (rise >= 3.0) ? COLOR_BG_RED : COLOR_BG_LIGHT_RED;
-
-				// 绿色段深浅由 (最高 - 当前) 决定：>=6 墨绿，>=3 绿，>=0 浅绿
-				COLORREF greenColor = (fall >= 6.0) ? COLOR_BG_DARK_GREEN
-					: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_BG_LIGHT_GREEN;
-
-				// 当前值在 [min, max] 中的位置决定红绿分界
-				double ratio = (diffPercent - range.minVal) / (range.maxVal - range.minVal);
-				ratio = max(0.0, min(1.0, ratio));
-				int redW = static_cast<int>(ratio * bgW);
-				int greenW = bgW - redW;
-
-				if (redW > 0)
-					memDC.FillSolidRect(bgX, topBarY, redW, singleBarHeight, redColor);
-				if (greenW > 0)
-					memDC.FillSolidRect(bgX + redW, topBarY, greenW, singleBarHeight, greenColor);
+				// 正：>=10% 深红，>=6% 红，>=3% 浅红，其余极浅红
+				if (absDiff >= 6.0) { bgColor = COLOR_BG_PURPLE;   darkBg = true; }
+				else if (absDiff >= 3.0) { bgColor = COLOR_BG_RED;        darkBg = true; }
+				else { bgColor = COLOR_BG_LIGHT_RED; }
 			}
-			else if (bgW > 0)
+			else
 			{
-				// 最低 == 最高（或暂无区间数据）：rise>0 用红色，fall>0 用绿色，0 不绘制
-				if (rise > 0.0)
+				// 负：<=-10% 墨绿，<=-5% 绿，<=-3% 浅绿，其余极浅绿
+				if (absDiff >= 6.0) { bgColor = COLOR_BG_DARK_GREEN; darkBg = true; }
+				else if (absDiff >= 3.0) { bgColor = COLOR_BG_GREEN;      darkBg = true; }
+				else { bgColor = COLOR_BG_LIGHT_GREEN; }
+			}
+
+			// 文字与箭头颜色：深色背景用白色，浅色背景用黑色
+			COLORREF textColor = darkBg ? RGB(255, 255, 255) : RGB(0, 0, 0);
+
+			if (bgW > 0)
+			{
+				memDC.FillSolidRect(bgX, topBarY, bgW, singleBarHeight, bgColor);
+
+				// 当日有区间时，在当前涨跌幅所在位置画一条分界线（靠左侧黑色，否则白色）
+				if (range.maxVal > range.minVal)
 				{
-					COLORREF redColor = (rise >= 6.0) ? COLOR_BG_PURPLE
-						: (rise >= 3.0) ? COLOR_BG_RED : COLOR_BG_LIGHT_RED;
-					memDC.FillSolidRect(bgX, topBarY, bgW, singleBarHeight, redColor);
-				}
-				else if (fall > 0.0)
-				{
-					COLORREF greenColor = (fall >= 6.0) ? COLOR_BG_DARK_GREEN
-						: (fall >= 3.0) ? COLOR_BG_GREEN : COLOR_BG_LIGHT_GREEN;
-					memDC.FillSolidRect(bgX, topBarY, bgW, singleBarHeight, greenColor);
+					double ratio = (diffPercent - range.minVal) / (range.maxVal - range.minVal);
+					ratio = max(0.0, min(1.0, ratio));
+					int lineW = max(1, g_data.RDPI(1));
+					// 当前涨跌幅距最低值的差值更小（分界线在背景左侧）用黑色，否则用白色
+					bool lineOnLeft = (diffPercent - range.minVal) < (range.maxVal - diffPercent);
+					int lineX = bgX + static_cast<int>(ratio * bgW);
+					lineX = max(bgX, min(bgX + bgW - lineW, lineX));
+					memDC.FillSolidRect(lineX, topBarY, lineW, singleBarHeight, lineOnLeft ? RGB(51, 51, 51) : RGB(255, 255, 255));
 				}
 			}
 

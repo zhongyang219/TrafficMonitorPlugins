@@ -33,6 +33,7 @@
 // 涨幅/盈亏背景颜色
 #define COLOR_BG_LIGHT_RED        RGB(255, 159, 159)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
+#define COLOR_BG_DEEP_RED         RGB(160, 20, 20)    // >= 10% 深红色背景
 #define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
 #define COLOR_BG_LIGHT_GREEN      RGB(102, 255, 102)    // <= -5% 绿色背景
 #define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -5% 绿色背景
