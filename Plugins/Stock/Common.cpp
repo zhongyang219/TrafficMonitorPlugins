@@ -398,7 +398,7 @@ bool CCommon::IsMarketSession()
 		return false;
 	// A股交易时间：9:15-12:00, 12：55-16:10
 	int minutes = now.wHour * 60 + now.wMinute;
-	if (minutes < 9 * 60 + 15)          // 9:15之前
+	if (minutes < 9 * 60)          // 9:00之前
 		return false;
 	if (minutes > (12 * 60) && minutes < (12 * 60 + 55))  // 12:00-12:55午休
 		return false;

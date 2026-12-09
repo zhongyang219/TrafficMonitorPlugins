@@ -244,8 +244,8 @@ void CTimelineChart::DrawTimelineBackgroundHighlightsForArea(CDC& memDC, const T
 
 void CTimelineChart::DrawTimelinePrevCloseBackground(CDC& memDC, const TimelineDrawContext& ctx)
 {
-	// 以昨日收盘价为基准，仅对偏离超过 ±2% 的极端区域着色：
-	// 高于昨收+2%的部分浅红，低于昨收-2%的部分浅绿，中间区间保持原背景
+	// 以昨日收盘价为基准，仅对偏离超过阈值的部分着色，中间区间保持原背景：
+	// ±2% 浅色带（上浅红/下浅绿），其上再叠加 ±3% 浓色带（>=+3% 红，<=-3% 绿）
 	const STOCK::Price prevClose = ctx.realtimeData.prevClosePrice;
 	if (prevClose <= 0 || ctx.maxPrice <= 0 || ctx.minPrice < 0 || ctx.maxPrice <= ctx.minPrice || ctx.unitY <= 0)
 		return;
@@ -253,17 +253,26 @@ void CTimelineChart::DrawTimelinePrevCloseBackground(CDC& memDC, const TimelineD
 	const int chartTop = ctx.priceChartTop;
 	const int chartBottom = chartTop + ctx.priceChartHeight;
 
-	// 上方阈值线（昨收 * 1.02）
-	int upperY = chartBottom - static_cast<int>(round((prevClose * 1.02 - ctx.minPrice) * ctx.unitY));
-	upperY = max(chartTop, min(upperY, chartBottom));
-	if (upperY > chartTop)
-		memDC.FillSolidRect(0, chartTop, ctx.chartWidth, upperY - chartTop, COLOR_LIGHT_RED_BG);
+	// 按阈值画带：above=true 填 [chartTop, 阈值线]，above=false 填 [阈值线, chartBottom]
+	auto fillBand = [&](double rate, bool above, COLORREF color) {
+		const double thresholdPrice = prevClose * (1.0 + rate);
+		int y = chartBottom - static_cast<int>(round((thresholdPrice - ctx.minPrice) * ctx.unitY));
+		y = max(chartTop, min(y, chartBottom));
+		if (above)
+		{
+			if (y > chartTop)
+				memDC.FillSolidRect(0, chartTop, ctx.chartWidth, y - chartTop, color);
+		}
+		else if (y < chartBottom)
+			memDC.FillSolidRect(0, y, ctx.chartWidth, chartBottom - y, color);
+	};
 
-	// 下方阈值线（昨收 * 0.98）
-	int lowerY = chartBottom - static_cast<int>(round((prevClose * 0.98 - ctx.minPrice) * ctx.unitY));
-	lowerY = max(chartTop, min(lowerY, chartBottom));
-	if (lowerY < chartBottom)
-		memDC.FillSolidRect(0, lowerY, ctx.chartWidth, chartBottom - lowerY, COLOR_LIGHT_GREEN_BG);
+	// 浅色 ±2%
+	fillBand(0.02, true, COLOR_LIGHT_RED_BG);
+	fillBand(-0.02, false, COLOR_LIGHT_GREEN_BG);
+	// 浓色 ±3%（后画，覆盖浅色带上超出3%的部分）
+	fillBand(0.03, true, COLOR_BG_LIGHT_RED);
+	fillBand(-0.03, false, COLOR_BG_LIGHT_GREEN);
 }
 
 void CTimelineChart::DrawTimelineGridLines(CDC& memDC, const TimelineDrawContext& ctx)
@@ -396,8 +405,8 @@ void CTimelineChart::DrawTimelineCostAndProfitLines(CDC& memDC, const TimelineDr
 void CTimelineChart::DrawTimelineGridAndLines(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
 {
 	//DrawTimelineBackgroundHighlights(memDC, ctx);
-	// 分时模式先铺极端涨跌底色（较昨收涨超20%浅红/跌超20%浅绿），网格与曲线绘制在其上
-	if (hover.viewMode == UI_VIEW_TIMELINE)
+	// 分时/5分钟/30分钟模式先铺涨跌底色（较昨收 ±2% 浅色、±3% 浓色），网格与曲线绘制在其上
+	if (hover.viewMode == UI_VIEW_TIMELINE || hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
 		DrawTimelinePrevCloseBackground(memDC, ctx);
 	DrawTimelineGridLines(memDC, ctx);
 	DrawTimelinePriceLabels(memDC, ctx);
