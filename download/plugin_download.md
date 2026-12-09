@@ -331,3 +331,15 @@ A plugin for [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) th
 * 下载链接：https://github.com/bestK/TMFetchPlugin/releases/latest
 * 相关链接：[[分享\] TMFetchPlugin 通用 HTTP/JSON 数据抓取插件 · Issue #2318 · zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor/issues/2318)
 
+### MouseMonitor 鼠标电量与 DPI 插件
+
+用于 SteelSeries（赛睿）鼠标的插件：在任务栏显示电量百分比（按百分比铺底色，充电时数字前带 ⚡）和当前 DPI（整项铺底色，色相随数值由绿到红变化），并可以在右键菜单的插件子菜单里直接切换 DPI 档位 —— 当前档带勾，切换后立即写入鼠标板载内存。
+
+![](https://raw.githubusercontent.com/3F3Feng/trafficmonitor-mousemonitor/main/assets/menu.png)
+
+电量与 DPI 都直接从鼠标的 HID 接口读取，无需安装 SteelSeries GG；DPI 档位与数值全部来自设备本身，可在 `MouseMonitor.ini` 里自定义颜色、DPI 范围与档位表。
+
+* 版本：1.2.1
+* 作者：[3F3Feng](https://github.com/3F3Feng)
+* 主页：[3F3Feng/trafficmonitor-mousemonitor](https://github.com/3F3Feng/trafficmonitor-mousemonitor)
+* 下载链接：https://github.com/3F3Feng/trafficmonitor-mousemonitor/releases/latest
