@@ -1174,15 +1174,39 @@ void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const Paint
 	int splitTotalPoints = static_cast<int>(timelinePoint.size());
 	int splitVisibleCount = min(s_timeLineCount, splitTotalPoints);
 	m_timelineLastTotalPoints = splitTotalPoints;
-	int splitStartIndex = max(0, splitTotalPoints - splitVisibleCount);
+	// 分时列使用独立滚动偏移（-1=自动跟随末尾）
+	{
+		int maxOffset2 = max(0, splitTotalPoints - splitVisibleCount);
+		int prevMax2 = max(0, m_splitLastTotalPoints[2] - splitVisibleCount);
+		bool wasAtLatest2 = (m_splitScrollOffset[2] < 0 || m_splitScrollOffset[2] >= prevMax2);
+		if (wasAtLatest2) m_splitScrollOffset[2] = maxOffset2;
+		m_splitLastTotalPoints[2] = splitTotalPoints;
+	}
+	int splitStartIndex = max(0, min(m_splitScrollOffset[2], max(0, splitTotalPoints - splitVisibleCount)));
 
 	int total5 = static_cast<int>(min5Points.size());
 	int visible5 = min(s_5minCount, total5);
-	int startIndex5 = max(0, total5 - visible5);
+	// 5分钟列使用独立滚动偏移
+	{
+		int maxOffset5 = max(0, total5 - visible5);
+		int prevMax5 = max(0, m_splitLastTotalPoints[1] - visible5);
+		bool wasAtLatest5 = (m_splitScrollOffset[1] < 0 || m_splitScrollOffset[1] >= prevMax5);
+		if (wasAtLatest5) m_splitScrollOffset[1] = maxOffset5;
+		m_splitLastTotalPoints[1] = total5;
+	}
+	int startIndex5 = max(0, min(m_splitScrollOffset[1], max(0, total5 - visible5)));
 
 	int total30 = static_cast<int>(min30Points.size());
 	int visible30 = min(s_30minCount, total30);
-	int startIndex30 = max(0, total30 - visible30);
+	// 30分钟列使用独立滚动偏移
+	{
+		int maxOffset30 = max(0, total30 - visible30);
+		int prevMax30 = max(0, m_splitLastTotalPoints[0] - visible30);
+		bool wasAtLatest30 = (m_splitScrollOffset[0] < 0 || m_splitScrollOffset[0] >= prevMax30);
+		if (wasAtLatest30) m_splitScrollOffset[0] = maxOffset30;
+		m_splitLastTotalPoints[0] = total30;
+	}
+	int startIndex30 = max(0, min(m_splitScrollOffset[0], max(0, total30 - visible30)));
 
 	{
 		TimelineDrawContext headerCtx;
@@ -1820,7 +1844,11 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			{
 				m_isTimelineDragging = true;
 				m_timelineDragStartPos = point;
-				m_timelineDragStartOffset = m_timelineScrollOffset;
+				// 分屏模式下记录对应列的滚动偏移，非分屏模式使用全局偏移
+				if (m_viewMode == UI_VIEW_TIMELINE)
+					m_timelineDragStartOffset = m_splitScrollOffset[m_dragHalf];
+				else
+					m_timelineDragStartOffset = m_timelineScrollOffset;
 			}
 			SetCapture();
 			m_hPrevCursor = SetCursor(LoadCursor(NULL, IDC_SIZEALL));
@@ -2058,7 +2086,18 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 				}
 			}
 			int totalPoints = static_cast<int>(timelinePoint.size());
-			int visibleCount = min(m_timelineVisibleCount, totalPoints);
+			int visibleCount;
+			if (m_viewMode == UI_VIEW_TIMELINE)
+			{
+				// 分屏模式：各列使用固定的可见根数
+				if (m_dragHalf == 0) visibleCount = min(s_30minCount, totalPoints);
+				else if (m_dragHalf == 1) visibleCount = min(s_5minCount, totalPoints);
+				else visibleCount = min(s_timeLineCount, totalPoints);
+			}
+			else
+			{
+				visibleCount = min(m_timelineVisibleCount, totalPoints);
+			}
 			int maxOffset = max(0, totalPoints - visibleCount);
 			// 像素偏移转换为数据点偏移
 			CRect clientRect;
@@ -2078,10 +2117,23 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 			int pointsDelta = static_cast<int>(dx * static_cast<float>(visibleCount) / effectiveWidth);
 			int newOffset = m_timelineDragStartOffset - pointsDelta;
 			newOffset = max(0, min(newOffset, maxOffset));
-			if (newOffset != m_timelineScrollOffset)
+			if (m_viewMode == UI_VIEW_TIMELINE)
 			{
-				m_timelineScrollOffset = newOffset;
-				Invalidate();
+				// 分屏模式：更新对应列的独立滚动偏移
+				int dragCol = max(0, min(m_dragHalf, 2));
+				if (newOffset != m_splitScrollOffset[dragCol])
+				{
+					m_splitScrollOffset[dragCol] = newOffset;
+					Invalidate();
+				}
+			}
+			else
+			{
+				if (newOffset != m_timelineScrollOffset)
+				{
+					m_timelineScrollOffset = newOffset;
+					Invalidate();
+				}
 			}
 		}
 		// 拖动期间不进行 hover 检测，直接返回
@@ -2243,14 +2295,19 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 		int startIndex;
 		if (splitTimeline)
 		{
-			// 分屏：各列固定显示根数（30分钟8根、5分钟12根、分时15根）
+			// 分屏：各列固定显示根数，使用对应列的独立滚动偏移
 			if (splitHoverCol == 0)
 				visibleCount = min(s_30minCount, totalPoints);
 			else if (splitHoverCol == 1)
 				visibleCount = min(s_5minCount, totalPoints);
 			else
 				visibleCount = min(s_timeLineCount, totalPoints);
-			startIndex = max(0, totalPoints - visibleCount);
+			int maxOffsetHover = max(0, totalPoints - visibleCount);
+			// 自动跟随：offset未设置时设为末尾
+			int& hoverScrollOffset = m_splitScrollOffset[splitHoverCol];
+			if (hoverScrollOffset < 0 || hoverScrollOffset >= maxOffsetHover)
+				hoverScrollOffset = maxOffsetHover;
+			startIndex = max(0, min(hoverScrollOffset, maxOffsetHover));
 		}
 		else
 		{
@@ -2434,6 +2491,9 @@ void CFloatingWnd::SetStockId(const std::wstring& stockId)
 	// 通知获取线程切换关注股票，线程自动重置计时器并立即获取新股数据
 	CStockFetchThread::Instance().SetFocusStockId(m_stock_id);
 	m_timelineScrollOffset = -1;
+	// 切换股票时重置分屏各列的滚动偏移和数据点数
+	m_splitScrollOffset[0] = m_splitScrollOffset[1] = m_splitScrollOffset[2] = -1;
+	m_splitLastTotalPoints[0] = m_splitLastTotalPoints[1] = m_splitLastTotalPoints[2] = 0;
 	// 切换股票后强制重算技术指标模型缓存
 	m_indicatorLoaded = false;
 	m_lastIndicatorDataSize = -1;
@@ -2557,6 +2617,67 @@ void CFloatingWnd::UpdatePeriodComboVisibility()
 
 BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 {
+	// 分时界面分屏模式：滚轮用于平移对应列的滚动偏移（visibleCount固定，不做缩放）
+	if (m_viewMode == UI_VIEW_TIMELINE)
+	{
+		CRect clientRect;
+		GetClientRect(&clientRect);
+		ScreenToClient(&pt);
+		const int yAxisWidth = g_data.RDPI(priceWidth);
+		const int obWidth = ORDER_BOOK_WIDTH;
+		const int splitChartWidth = clientRect.Width() - obWidth;
+		const SplitTimelineColumns wheelCols = CalcSplitTimelineColumns(splitChartWidth);
+		int wheelCol = HitTestSplitTimelineColumn(wheelCols, pt.x, yAxisWidth);
+		if (wheelCol < 0)
+			wheelCol = 2;  // 默认分时列
+
+		// 获取该列的数据点数和固定可见根数
+		int totalPoints = 0;
+		int visibleCount = 0;
+		{
+			std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+			auto stockData = g_data.GetStockData(m_stock_id);
+			if (stockData)
+			{
+				if (wheelCol == 0)
+				{
+					auto min30Obj = stockData->getMin30KLineData();
+					if (min30Obj) totalPoints = static_cast<int>(min30Obj->data.size());
+					visibleCount = s_30minCount;
+				}
+				else if (wheelCol == 1)
+				{
+					auto min5Obj = stockData->getMin5KLineData();
+					if (min5Obj) totalPoints = static_cast<int>(min5Obj->data.size());
+					visibleCount = s_5minCount;
+				}
+				else
+				{
+					auto timelineData = stockData->getTimelineData();
+					if (timelineData) totalPoints = static_cast<int>(timelineData->data.size());
+					visibleCount = s_timeLineCount;
+				}
+			}
+		}
+		visibleCount = min(visibleCount, totalPoints);
+		int maxOffset = max(0, totalPoints - visibleCount);
+		int step = max(1, visibleCount / 4);  // 每次滚动平移约1/4可见区
+		int& scrollOffset = m_splitScrollOffset[wheelCol];
+		// 确保offset在有效范围内
+		if (scrollOffset < 0) scrollOffset = maxOffset;
+		int newOffset = scrollOffset;
+		if (zDelta > 0)
+			newOffset = max(0, scrollOffset - step);   // 向上滚：看更早的数据
+		else
+			newOffset = min(maxOffset, scrollOffset + step);  // 向下滚：看更新的数据
+		if (newOffset != scrollOffset)
+		{
+			scrollOffset = newOffset;
+			Invalidate();
+		}
+		return TRUE;
+	}
+
 	// 分时图模式/5分钟K线模式/日K线模式：滚轮缩放可见数据点数
 	if (m_viewMode != UI_VIEW_OVERVIEW)
 	{
@@ -3021,6 +3142,9 @@ void CFloatingWnd::SetTimelineModeDefaults()
 	m_showJZCurve = CCommon::IsFundCode(m_stock_id);  // 基金默认显示净值曲线
 	m_timelineScrollOffset = -1;  // 自动滚动到末尾
 	m_timelineVisibleCount = TIME_LINE_VISIBLE_COUNT_1MIN;  // 显示最新走势
+	// 重置分屏各列滚动偏移
+	m_splitScrollOffset[0] = m_splitScrollOffset[1] = m_splitScrollOffset[2] = -1;
+	m_splitLastTotalPoints[0] = m_splitLastTotalPoints[1] = m_splitLastTotalPoints[2] = 0;
 	ResetHoverState();
 }
 

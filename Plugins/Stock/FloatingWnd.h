@@ -198,6 +198,10 @@ private:
 	// 分屏时鼠标悬停/拖动的列：0=30分钟列 1=5分钟列 2=分时列 -1=无
 	int m_hoveredHalf{ -1 };
 	int m_dragHalf{ 2 };
+	// 分时界面分屏各列独立的滚动偏移（-1=自动跟随末尾）
+	int m_splitScrollOffset[3]{ -1, -1, -1 };
+	// 分屏各列上次绘制的数据点数，用于新数据追加时判断是否自动跟随
+	int m_splitLastTotalPoints[3]{ 0, 0, 0 };
 	// 右键切换：从K线模式切到分时前的界面模式，再右键切回用
 	UIViewMode m_prevKLineViewMode{ UI_VIEW_OVERVIEW };  // UI_VIEW_OVERVIEW表示无来源记录
 	bool m_indicatorLoaded{ false };
