@@ -319,3 +319,15 @@ A generic HTTP / JSON fetcher plugin for [TrafficMonitor](https://github.com/zho
 * Download url: https://github.com/bestK/TMFetchPlugin/releases/latest
 * Related url: [[分享\] TMFetchPlugin 通用 HTTP/JSON 数据抓取插件 · Issue #2318 · zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor/issues/2318)
 
+### MouseMonitor — mouse battery & DPI
+
+A plugin for SteelSeries mice that shows the battery percentage (background bar filled according to the level, with a ⚡ while charging) and the current DPI (hue-coded from green to red) in the taskbar, and lets you switch DPI presets straight from the plugin submenu of the right-click menu — the active preset is checked and the choice is written to the mouse's onboard memory immediately.
+
+![](https://raw.githubusercontent.com/3F3Feng/trafficmonitor-mousemonitor/main/assets/menu.png)
+
+Battery and DPI are read directly over HID, so SteelSeries GG is not required. Presets and their CPI values come from the device itself; colours, DPI range and the preset table can be customised in `MouseMonitor.ini`.
+
+* Version: 1.2.1
+* Author: [3F3Feng](https://github.com/3F3Feng)
+* Homepage: [3F3Feng/trafficmonitor-mousemonitor](https://github.com/3F3Feng/trafficmonitor-mousemonitor)
+* Download url: https://github.com/3F3Feng/trafficmonitor-mousemonitor/releases/latest
