@@ -1767,7 +1767,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		else if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
 			sampleText = _T("上:9999.99中:9999.99下:9999.99");
 		else if (ctx.priceTitleMode == PriceTitleMode::IopvPremium && ctx.realtimeData.IsETF())
-			sampleText = _T("上:9999.99下:9999.99    溢:+99.99%净:9.9999");
+			sampleText = _T("上:9999.99下:9999.99          溢:+99.99%净:9.9999");
 		else if (ctx.priceTitleMode != PriceTitleMode::Default)
 			sampleText = _T("上:9999.99中:9999.99下:9999.99 均:9999.99");
 		else if (hover.viewMode == UI_VIEW_DAY_KLINE)
@@ -1905,7 +1905,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				else
 					premVal.Format(_T("%.2f%%"), premRate);
 				COLORREF premColor = premRate > 0 ? COLOR_RED_UP : (premRate < 0 ? COLOR_GREEN_DOWN : COLOR_BLACK);
-				items.push_back({ _T("    溢:"), premVal, premColor });
+				items.push_back({ _T("          溢:"), premVal, premColor });
 
 				// 净值：高于现价红、低于现价绿
 				COLORREF iopvColor = COLOR_BG_PURPLE;

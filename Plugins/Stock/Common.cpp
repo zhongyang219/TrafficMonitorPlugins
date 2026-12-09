@@ -396,11 +396,11 @@ bool CCommon::IsMarketSession()
 	// 周六日休市
 	if (now.wDayOfWeek == 0 || now.wDayOfWeek == 6)
 		return false;
-	// A股交易时间：9:15-11:30, 12：55-16:10
+	// A股交易时间：9:15-12:00, 12：55-16:10
 	int minutes = now.wHour * 60 + now.wMinute;
-	if (minutes < 9 * 60 + 15)          // 9:30之前
+	if (minutes < 9 * 60 + 15)          // 9:15之前
 		return false;
-	if (minutes > (11 * 60 + 30) && minutes < (12 * 60 + 55))  // 11:30-12:55午休
+	if (minutes > (12 * 60) && minutes < (12 * 60 + 55))  // 12:00-12:55午休
 		return false;
 	if (minutes > (16 * 60 + 10))              // 15:00之后
 		return false;

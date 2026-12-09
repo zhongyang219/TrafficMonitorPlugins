@@ -331,23 +331,29 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 
 			RelatedDiffRange range = g_data.GetRelatedDiffRange(ctx.relatedCodes[i]);
 
-			// 颜色深浅由当前涨跌幅按原有 3/6 阈值分档；正负决定红/绿色系
-			double absDiff = std::abs(diffPercent);
+			// 颜色深浅阈值(3/6/10)不按当前涨跌幅本身，而按当前涨跌幅与当日区间的差值分档：
+			// 正涨幅用 当前-历史最低；负涨幅用 历史最高-当前；正负决定红/绿色系
+			double depthUp = diffPercent - range.minVal;
+			double depthDown = range.maxVal - diffPercent;
+			if (depthUp < 0.0) depthUp = 0.0;
+			if (depthDown < 0.0) depthDown = 0.0;
 			bool darkBg = false;
 			COLORREF bgColor = COLOR_LIGHT_RED_BG;
 			if (diffPercent >= 0.0)
 			{
-				// 正：>=10% 深红，>=6% 红，>=3% 浅红，其余极浅红
-				if (absDiff >= 6.0) { bgColor = COLOR_BG_PURPLE;   darkBg = true; }
-				else if (absDiff >= 3.0) { bgColor = COLOR_BG_RED;        darkBg = true; }
-				else { bgColor = COLOR_BG_LIGHT_RED; }
+				// 正：>=10 深红，>=6 红，>=3 浅红，其余极浅红
+				if (depthUp >= 6.0)     { bgColor = COLOR_BG_PURPLE;   darkBg = true; }
+				else if (depthUp >= 3.0) { bgColor = COLOR_BG_RED;        darkBg = true; }
+				else  { bgColor = COLOR_BG_LIGHT_RED; }
+				
 			}
 			else
 			{
-				// 负：<=-10% 墨绿，<=-5% 绿，<=-3% 浅绿，其余极浅绿
-				if (absDiff >= 6.0) { bgColor = COLOR_BG_DARK_GREEN; darkBg = true; }
-				else if (absDiff >= 3.0) { bgColor = COLOR_BG_GREEN;      darkBg = true; }
-				else { bgColor = COLOR_BG_LIGHT_GREEN; }
+				// 负：>=10 墨绿，>=6 绿，>=3 浅绿，其余极浅绿
+				if (depthDown >= 6.0)     { bgColor = COLOR_BG_DARK_GREEN; darkBg = true; }
+				else if (depthDown >= 3.0) { bgColor = COLOR_BG_GREEN;      darkBg = true; }
+				else  { bgColor = COLOR_BG_LIGHT_GREEN; }
+				
 			}
 
 			// 文字与箭头颜色：深色背景用白色，浅色背景用黑色

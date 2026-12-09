@@ -1005,11 +1005,11 @@ void CIndicatorChart::DrawNetInflowChartBody(CDC& memDC, const TimelineDrawConte
 			bodyBottom = bodyTop + 1;
 
 		// 影线用 2px 宽填充矩形实现：以柱体中心对齐；上影线固定红色，下影线固定绿色
-		int wickLeft = barX + barWidth / 2 - 1;
+		int wickLeft = barX + barWidth / 2;
 		if (high > max(cur, 0LL))
-			memDC.FillSolidRect(CRect(wickLeft, valueToY(high), wickLeft + 2, bodyTop), COLOR_RED_UP);
+			memDC.FillSolidRect(CRect(wickLeft, valueToY(high), wickLeft + 1, bodyTop), COLOR_RED_UP);
 		if (low < min(cur, 0LL))
-			memDC.FillSolidRect(CRect(wickLeft, bodyBottom, wickLeft + 2, valueToY(low) + 1), COLOR_GREEN_DOWN);
+			memDC.FillSolidRect(CRect(wickLeft, bodyBottom, wickLeft + 1, valueToY(low) + 1), COLOR_GREEN_DOWN);
 
 		CBrush brush(color);
 		memDC.FillRect(CRect(barX, bodyTop, barX + barWidth, bodyBottom), &brush);

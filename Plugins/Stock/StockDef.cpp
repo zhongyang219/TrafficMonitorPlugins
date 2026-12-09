@@ -1019,6 +1019,27 @@ void STOCK::StockMarket::LoadTimelineDataByJson(std::wstring stock_id, CString* 
 		if (!newPoints.empty())
 		{
 			std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+
+			// 从旧数据中提取已有 iopv，按时间继承到新点 —— 避免 FetchTimeline 刷新时
+			// 把之前从数据库缓存/ApplyFundIOPV 填好的净值字段丢掉
+			std::vector<TimelinePoint>* oldData = data->getTimelineData() ? &data->getTimelineData()->data : nullptr;
+			if (oldData && !oldData->empty())
+			{
+				std::map<std::string, Price> oldIopvByTime;
+				for (const auto& oldPt : *oldData)
+					if (oldPt.iopv > 0 && !oldPt.time.empty())
+						oldIopvByTime[oldPt.time] = oldPt.iopv;
+				for (auto& newPt : newPoints)
+				{
+					if (newPt.iopv <= 0 && !newPt.time.empty())
+					{
+						auto it = oldIopvByTime.find(newPt.time);
+						if (it != oldIopvByTime.end())
+							newPt.iopv = it->second;
+					}
+				}
+			}
+
 			data->clearTimelinePoint();
 			for (const auto& pt : newPoints)
 				data->addTimelinePoint(pt);

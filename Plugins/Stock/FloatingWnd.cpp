@@ -569,6 +569,7 @@ void CFloatingWnd::DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const P
 		}
 		if (m_showJZCurve && m_viewMode < UI_VIEW_MIN5_KLINE)
 		{
+			// 遍历 subTimeline 中已有的 iopv 值
 			for (const auto& tp : subTimeline)
 			{
 				if (tp.iopv > 0)
@@ -576,6 +577,13 @@ void CFloatingWnd::DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const P
 					visMax = (std::max)(visMax, tp.iopv);
 					visMin = (std::min)(visMin, tp.iopv);
 				}
+			}
+			// 额外纳入 realtimeData.iopv（当前实时净值），避免 FetchTimeline 刷新后
+			// 数据库缓存合并尚未来得及恢复 iopv 时，Y 轴范围不包含净值导致来回跳动
+			if (ctx.realtimeData.iopv > 0)
+			{
+				visMax = (std::max)(visMax, ctx.realtimeData.iopv);
+				visMin = (std::min)(visMin, ctx.realtimeData.iopv);
 			}
 		}
 		if (visMin == (std::numeric_limits<STOCK::Price>::max)() || visMax <= visMin)
@@ -1431,6 +1439,7 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 		// 开启基金净值曲线时把IOPV纳入Y轴范围
 		if (m_showJZCurve && viewMode < UI_VIEW_MIN5_KLINE)
 		{
+			// 遍历 subTimeline 中已有的 iopv 值
 			for (const auto& tp : subTimeline)
 			{
 				if (tp.iopv > 0)
@@ -1438,6 +1447,13 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 					visMax = (std::max)(visMax, tp.iopv);
 					visMin = (std::min)(visMin, tp.iopv);
 				}
+			}
+			// 额外纳入 realtimeData.iopv（当前实时净值），避免 FetchTimeline 刷新后
+			// 数据库缓存合并尚未来得及恢复 iopv 时，Y 轴范围不包含净值导致来回跳动
+			if (ctx.realtimeData.iopv > 0)
+			{
+				visMax = (std::max)(visMax, ctx.realtimeData.iopv);
+				visMin = (std::min)(visMin, ctx.realtimeData.iopv);
 			}
 		}
 		if (visMin == (std::numeric_limits<STOCK::Price>::max)() || visMax <= visMin)
