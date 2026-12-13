@@ -265,7 +265,7 @@ void CTimelineChart::DrawTimelinePrevCloseBackground(CDC& memDC, const TimelineD
 		}
 		else if (y < chartBottom)
 			memDC.FillSolidRect(0, y, ctx.chartWidth, chartBottom - y, color);
-	};
+		};
 
 	// 浅色 ±2%
 	fillBand(0.02, true, COLOR_LIGHT_RED_BG);
@@ -419,7 +419,7 @@ void CTimelineChart::DrawTimelineGridAndLines(CDC& memDC, const TimelineDrawCont
 // 闪烁在触轨上升沿开启，持续 1 分钟后自动停止；离开轨道即复位，等待下次触轨重新计时。
 void CTimelineChart::DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
 	int totalPoints, int xStep, double minPrice, double unitY,
-	bool clampY, bool enableBlink, UIViewMode viewMode)
+	bool clampY, bool enableBlink, UIViewMode viewMode, const std::wstring& stockId)
 {
 	if (!ctx.indicatorModel)
 		return;
@@ -474,20 +474,25 @@ void CTimelineChart::DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
 		double bollUp = latestBandVal(upperBand);
 		double bollDn = latestBandVal(lowerBand);
 		// 真实触轨电平（而非"进入函数即真"），用于边沿检测
-		// 加入 ±0.001 容差，价格贴近轨道时也算触发
-		const double kTouchTolerance = 0.0;
+		// 加入 ±0.0005 容差，价格贴近轨道时也算触发
+		const double kTouchTolerance = 0.0005;
 		bool upTouch = (curPrice > 0 && bollUp > 0 && curPrice >= bollUp - kTouchTolerance);
 		bool dnTouch = (curPrice > 0 && bollDn > 0 && curPrice <= bollDn + kTouchTolerance);
 
 		const DWORD kBlinkDurationMs = 60 * 1000; // 闪烁持续 1 分钟
 		DWORD now = GetTickCount();
-		// 每张图（按 指标模型 + 视图模式 区分）独立维护上/下轨的闪烁状态，互不串扰
-		auto& state = m_bollBlinkTracks[std::make_pair((const void*)ctx.indicatorModel, (int)viewMode)];
+		// 每张图（按 股票代码 + 视图模式 区分）独立维护上/下轨的闪烁状态；
+		// 分屏列与单独界面同股票同周期共享同一状态，切换视图不会重新计时
+		auto& state = m_bollBlinkTracks[std::make_pair(stockId, (int)viewMode)];
 
 		auto updateTrack = [&](BollBandBlinkTrack& track, bool touch) -> bool {
 			if (touch && !track.touching) { track.active = true; track.startTick = now; } // 上升沿开启窗口
 			track.touching = touch;
-			if (!touch) track.active = false; // 离开轨道即复位，下次触轨重新计时
+			if (!touch) { track.active = false; return false; } // 离开轨道即复位
+			// 持续贴着轨道时，窗口到点后顺延重新计时，
+			// 避免价格长期停在上/下轨附近时只闪 1 分钟就永久停止
+			if (track.active && (DWORD)(now - track.startTick) >= kBlinkDurationMs)
+				track.startTick = now;
 			return track.active && (DWORD)(now - track.startTick) < kBlinkDurationMs;
 			};
 
@@ -611,7 +616,7 @@ void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContex
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列，不做逐点计算
 	if (hover.showBollBands && ctx.indicatorModel)
-		DrawBollBands(memDC, ctx, totalPoints, xAxisPts, minPrice, unitY, false, true, hover.viewMode);
+		DrawBollBands(memDC, ctx, totalPoints, xAxisPts, minPrice, unitY, false, true, hover.viewMode, hover.stockId);
 
 	// 绘制基金净值曲线
 	if (ctx.realtimeData.IsETF())
@@ -1390,7 +1395,7 @@ void CTimelineChart::DrawMin5KLinePriceChart(CDC& memDC, const TimelineDrawConte
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列
 	if (hover.showBollBands && ctx.indicatorModel)
-		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, true, hover.viewMode);
+		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, true, hover.viewMode, hover.stockId);
 
 	// 绘制基金净值曲线：数据取每根K线最后时间点（bar时间即结束时刻）的净值
 	if (ctx.realtimeData.IsETF() && (hover.viewMode == UI_VIEW_MIN5_KLINE || hover.viewMode == UI_VIEW_MIN30_KLINE)
@@ -1719,7 +1724,7 @@ void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContex
 
 	// 布林带（短横线虚线）——直接读模型缓存的上中下轨序列
 	if (hover.showBollBands && ctx.indicatorModel)
-		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, false, hover.viewMode);
+		DrawBollBands(memDC, ctx, totalPoints, totalPoints, minPrice, unitY, true, false, hover.viewMode, hover.stockId);
 
 	// 最高/最低价标签：日K图每根K线=一天，直接扫描当前可视范围内的极值
 	{

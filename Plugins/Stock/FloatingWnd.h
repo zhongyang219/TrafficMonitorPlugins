@@ -128,6 +128,9 @@ private:
 	static void SafeShowWindow(CWnd& wnd, bool show);
 	static void SafeSetButtonStyle(CButton& btn, UINT style);
 
+	// 分屏联动：以源列最后一根可见K线的时间为锚点，对齐其余两列的滚动位置
+	void SyncSplitScrollByAnchor(int srcCol, const std::string& anchorText);
+
 	// 分时界面分屏：绘制单列图表（走势图+成交量+MACD/指标），三列依次为30分钟/5分钟/分时
 	void DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realtimeData,
 		std::vector<STOCK::TimelinePoint>& fullPoints,

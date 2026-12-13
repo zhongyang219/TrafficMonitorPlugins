@@ -160,6 +160,15 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
 
 		m_stock_statusbar[code] = ini.GetBool(code.c_str(), L"show_in_statusbar", false);
 
+		// 加载股票名称：无网络时启动也能显示名称，避免全部为空
+		std::wstring stock_name = ini.GetString(code.c_str(), L"stock_name", L"");
+		if (!stock_name.empty())
+		{
+			auto stockData = GetStockData(code);
+			if (stockData && stockData->info.displayName.empty())
+				stockData->info.displayName = stock_name;
+		}
+
 		std::vector<std::wstring> related_strs;
 		ini.GetStringList(code.c_str(), L"related_stocks", related_strs, std::vector<std::wstring>{});
 		std::vector<RelatedStockInfo> related_info;
@@ -580,6 +589,14 @@ void CDataManager::SaveConfig()
 		for (const auto& item : m_stock_statusbar)
 		{
 			ini.WriteBool(item.first.c_str(), L"show_in_statusbar", item.second);
+		}
+
+		// 保存股票名称（名称获取失败时保留配置文件中已有的名称，不写入空值）
+		for (const auto& code : m_setting_data.m_stock_codes)
+		{
+			auto stockData = GetStockData(code);
+			if (stockData && !stockData->info.displayName.empty())
+				ini.WriteString(code.c_str(), L"stock_name", stockData->info.displayName);
 		}
 
 		// 保存每个股票的关联股票配置（每条为 "code,ratio"）

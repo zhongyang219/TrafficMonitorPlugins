@@ -21,7 +21,7 @@
 // 大盘指数优先级列表与 GetStockPriority 已移至 Stock.h/Stock.cpp，供各模块共享
 
 // 颜色常量已移至 ChartColors.h，供各图表模块共享
-const int s_timeLineCount = 20;
+const int s_timeLineCount = 25;
 const int s_5minCount = 12;
 const int s_30minCount = 12;
 
@@ -140,6 +140,32 @@ static std::vector<STOCK::TimelinePoint> ConvertKLineToTimelinePoints(const std:
 		points.push_back(tp);
 	}
 	return points;
+}
+
+// 将时间文本解析为当日分钟数，支持 "HH:MM" 和 "YYYY-MM-DD HH:MM"；失败返回-1
+static int ParseTimeToMinutes(const std::string& s)
+{
+	size_t colon = s.find(':');
+	if (colon == std::string::npos || colon < 2)
+		return -1;
+	int hh = atoi(s.substr(colon - 2, 2).c_str());
+	int mm = atoi(s.substr(colon + 1, 2).c_str());
+	if (hh >= 0 && hh < 24 && mm >= 0 && mm < 60)
+		return hh * 60 + mm;
+	return -1;
+}
+
+// 解析日期 "YYYY-MM-DD" 为单调递增的日序号；无日期返回0
+static long long ParseDateOrdinal(const std::string& s)
+{
+	if (s.size() < 10)
+		return 0;
+	int y = atoi(s.substr(0, 4).c_str());
+	int m = atoi(s.substr(5, 2).c_str());
+	int d = atoi(s.substr(8, 2).c_str());
+	if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31)
+		return 0;
+	return static_cast<long long>(y * 12 + (m - 1)) * 32 + d;
 }
 
 enum {
@@ -1886,6 +1912,79 @@ void CFloatingWnd::OnLButtonUp(UINT nFlags, CPoint point)
 	CWnd::OnLButtonUp(nFlags, point);
 }
 
+// 分屏联动：以源列最后一根可见K线的时间为锚点，让其余两列的最后一根与之对齐
+// anchorText：源列最后一根的时间（K线列为 "YYYY-MM-DD HH:MM"，分时列为 "HH:MM"）
+void CFloatingWnd::SyncSplitScrollByAnchor(int srcCol, const std::string& anchorText)
+{
+	const int anchorMinute = ParseTimeToMinutes(anchorText);
+	if (anchorMinute < 0)
+		return;
+	const long long anchorDate = ParseDateOrdinal(anchorText);
+
+	const int colVisible[3] = { s_30minCount, s_5minCount, s_timeLineCount };
+	std::vector<long long> keys[3];
+	long long sessionDate = 0;  // K线数据中的最新交易日
+	{
+		std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+		auto stockData = g_data.GetStockData(m_stock_id);
+		if (!stockData)
+			return;
+		auto loadKLineKeys = [&](int col, const STOCK::KLineData* obj)
+			{
+				if (!obj)
+					return;
+				keys[col].reserve(obj->data.size());
+				for (const auto& kp : obj->data)
+				{
+					long long date = ParseDateOrdinal(kp.day);
+					int minute = ParseTimeToMinutes(kp.day);
+					if (date > 0)
+						sessionDate = max(sessionDate, date);
+					keys[col].push_back((date > 0 && minute >= 0) ? date * 1440 + minute : -1);
+				}
+			};
+		loadKLineKeys(0, stockData->getMin30KLineData());
+		loadKLineKeys(1, stockData->getMin5KLineData());
+		// 分时列时间不带日期，统一归属最新交易日
+		if (auto timelineData = stockData->getTimelineData())
+		{
+			keys[2].reserve(timelineData->data.size());
+			for (const auto& tp : timelineData->data)
+			{
+				int minute = ParseTimeToMinutes(tp.time);
+				keys[2].push_back((minute >= 0) ? sessionDate * 1440 + minute : -1);
+			}
+		}
+	}
+
+	// 锚点无日期（拖动分时列）时归属最新交易日
+	const long long anchorKey = (anchorDate > 0 ? anchorDate : sessionDate) * 1440 + anchorMinute;
+
+	for (int col = 0; col < 3; col++)
+	{
+		if (col == srcCol || keys[col].empty())
+			continue;
+		const int n = static_cast<int>(keys[col].size());
+		const int visible = min(colVisible[col], n);
+		const int maxOffset = max(0, n - visible);
+		// 从末尾向前找最后一个时间早于锚点的K线，其下一根即包含锚点时间的K线
+		int anchorIdx = -1;
+		for (int i = n - 1; i >= 0; i--)
+		{
+			if (keys[col][i] >= 0 && keys[col][i] < anchorKey)
+			{
+				anchorIdx = min(i + 1, n - 1);
+				break;
+			}
+		}
+		if (anchorIdx < 0)
+			anchorIdx = 0;  // 锚点早于所有数据：显示最早一段
+		m_splitScrollOffset[col] = max(0, min(anchorIdx - (visible - 1), maxOffset));
+		// 同步数据点数，避免绘制时按旧值误判为"跟随末尾"而覆盖联动结果
+		m_splitLastTotalPoints[col] = n;
+	}
+}
+
 // ========== KDJ 指标绘制 ==========
 // 注：CalculateKDJ/CalculateTimelineKDJ 已移至 CStockIndicator 类。
 
@@ -2122,9 +2221,15 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 				// 分屏模式：更新对应列的独立滚动偏移
 				int dragCol = max(0, min(m_dragHalf, 2));
 				if (newOffset != m_splitScrollOffset[dragCol])
-				{
-					m_splitScrollOffset[dragCol] = newOffset;
 					Invalidate();
+				m_splitScrollOffset[dragCol] = newOffset;
+				// 联动：以本列最后一根可见K线的时间为锚点，对齐其余两列
+				int lastIdx = min(newOffset + visibleCount - 1, totalPoints - 1);
+				if (lastIdx >= 0 && lastIdx < totalPoints)
+				{
+					const STOCK::TimelinePoint& anchor = timelinePoint[lastIdx];
+					SyncSplitScrollByAnchor(dragCol,
+						anchor.fullTime.empty() ? anchor.time : anchor.fullTime);
 				}
 			}
 			else
@@ -2631,9 +2736,10 @@ BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 		if (wheelCol < 0)
 			wheelCol = 2;  // 默认分时列
 
-		// 获取该列的数据点数和固定可见根数
+		// 获取该列的数据点数、固定可见根数和时间文本
 		int totalPoints = 0;
 		int visibleCount = 0;
+		std::vector<std::string> colTimeTexts;
 		{
 			std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
 			auto stockData = g_data.GetStockData(m_stock_id);
@@ -2642,19 +2748,37 @@ BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 				if (wheelCol == 0)
 				{
 					auto min30Obj = stockData->getMin30KLineData();
-					if (min30Obj) totalPoints = static_cast<int>(min30Obj->data.size());
+					if (min30Obj)
+					{
+						totalPoints = static_cast<int>(min30Obj->data.size());
+						colTimeTexts.reserve(min30Obj->data.size());
+						for (const auto& kp : min30Obj->data)
+							colTimeTexts.push_back(kp.day);
+					}
 					visibleCount = s_30minCount;
 				}
 				else if (wheelCol == 1)
 				{
 					auto min5Obj = stockData->getMin5KLineData();
-					if (min5Obj) totalPoints = static_cast<int>(min5Obj->data.size());
+					if (min5Obj)
+					{
+						totalPoints = static_cast<int>(min5Obj->data.size());
+						colTimeTexts.reserve(min5Obj->data.size());
+						for (const auto& kp : min5Obj->data)
+							colTimeTexts.push_back(kp.day);
+					}
 					visibleCount = s_5minCount;
 				}
 				else
 				{
 					auto timelineData = stockData->getTimelineData();
-					if (timelineData) totalPoints = static_cast<int>(timelineData->data.size());
+					if (timelineData)
+					{
+						totalPoints = static_cast<int>(timelineData->data.size());
+						colTimeTexts.reserve(timelineData->data.size());
+						for (const auto& tp : timelineData->data)
+							colTimeTexts.push_back(tp.time);
+					}
 					visibleCount = s_timeLineCount;
 				}
 			}
@@ -2675,6 +2799,10 @@ BOOL CFloatingWnd::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 			scrollOffset = newOffset;
 			Invalidate();
 		}
+		// 联动：以本列最后一根可见K线的时间为锚点，对齐其余两列
+		int lastIdx = min(newOffset + visibleCount - 1, totalPoints - 1);
+		if (lastIdx >= 0 && lastIdx < static_cast<int>(colTimeTexts.size()))
+			SyncSplitScrollByAnchor(wheelCol, colTimeTexts[lastIdx]);
 		return TRUE;
 	}
 

@@ -59,8 +59,9 @@ public:
 		BollBandBlinkTrack upper;
 		BollBandBlinkTrack lower;
 	};
-	// key = (指标模型指针, 视图模式)：确保每张图独立跟踪，互不串扰，切视图也不残留
-	std::map<std::pair<const void*, int>, BollChartBlinkState> m_bollBlinkTracks;
+	// key = (股票代码, 视图模式)：分屏5分钟列与单独5分钟界面共享同一只股票的同一周期闪烁状态，
+	// 避免切换视图时重新计时导致"分屏不闪、单独界面却闪"的不一致；不同周期/不同股票互不串扰
+	std::map<std::pair<std::wstring, int>, BollChartBlinkState> m_bollBlinkTracks;
 
 	// 分时图绘制
 	void DrawTimelineHeader(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover);
@@ -89,5 +90,5 @@ private:
 	// 绘制布林带上/中/下轨；enableBlink=true 时当前价触轨的轨道按 m_bollBlinkOn 闪烁
 	void DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
 		int totalPoints, int xStep, double minPrice, double unitY,
-		bool clampY, bool enableBlink, UIViewMode viewMode);
+		bool clampY, bool enableBlink, UIViewMode viewMode, const std::wstring& stockId);
 };
