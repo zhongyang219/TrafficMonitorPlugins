@@ -38,7 +38,7 @@ public:
     CHistoryWeatherMgr& HistoryWeatherMgr();
     const std::vector<CityCodeItem>& CityList() const { return m_city_list; }
 
-    WeatherInfo& GetWeather();
+    WeatherInfo GetWeather();
 
     std::map<WeahterSelected, WeatherInfo> m_weather_info;
     CTime m_update_time;        //更新时间

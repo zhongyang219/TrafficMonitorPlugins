@@ -232,9 +232,32 @@ CHistoryWeatherMgr& CDataManager::HistoryWeatherMgr()
     return m_history_weather_mgr;
 }
 
-WeatherInfo& CDataManager::GetWeather()
+WeatherInfo CDataManager::GetWeather()
 {
-    return m_weather_info[m_setting_data.m_weather_selected];
+    WeatherInfo weather = m_weather_info[m_setting_data.m_weather_selected];
+    if (m_setting_data.m_weather_selected == WEATHER_CURRENT)
+    {
+        //设置为显示实时天气时，如果获取不到天气类型，则使用今天天气的类型
+        if (!weather.IsTypeValid())
+        {
+            WeatherInfo weather_today = m_weather_info[WEATHER_TODAY];
+            weather.m_type = weather_today.m_type;
+            //如果weather_type中含有“~”，则根据当前是白天还是晚上截取前面或后面的部分
+            size_t index = weather.m_type.find(L'~');
+            if (index != std::wstring::npos)
+            {
+                std::wstring type_day = weather.m_type.substr(0, index);
+                std::wstring type_night = weather.m_type.substr(index + 1);
+                SYSTEMTIME cur_time{};
+                GetLocalTime(&cur_time);
+                if (cur_time.wHour >= 18 || cur_time.wHour < 6)        //如果是晚上
+                    weather.m_type = type_night;
+                else
+                    weather.m_type = type_day;
+            }
+        }
+    }
+    return weather;
 }
 
 CString CDataManager::GetUpdateTimeAsString()

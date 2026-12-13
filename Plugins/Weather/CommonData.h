@@ -32,4 +32,5 @@ struct WeatherInfo
     std::wstring m_wind;                //风向和风力
     std::wstring ToString() const;
     std::wstring ToStringTemperature() const;
+    bool IsTypeValid() const;           //天气类型是否有效
 };

@@ -6,7 +6,8 @@
 std::wstring WeatherInfo::WeatherInfo::ToString() const
 {
     std::wstringstream wss;
-    wss << m_type << L' ';
+    if (IsTypeValid())
+        wss << m_type << L' ';
     wss << ToStringTemperature();
     wss << L' ' << m_wind;
     return wss.str();
@@ -25,4 +26,9 @@ std::wstring WeatherInfo::WeatherInfo::ToStringTemperature() const
     if (str_temp.size() < 1 || str_temp.back() != L'℃')
         str_temp.push_back(L'℃');
     return str_temp;
+}
+
+bool WeatherInfo::IsTypeValid() const
+{
+    return !m_type.empty() && m_type != L"-" && m_type != L"--";
 }
