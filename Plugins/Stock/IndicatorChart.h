@@ -96,7 +96,7 @@ public:
 	void DrawTimeLabelsAt(CDC& memDC, const std::vector<STOCK::TimelinePoint>& timelinePoint,
 		int xAxisWidth, int labelY, int xAxisPts = 0, int labelCount = 7);
 
-	// 在DIF线极值点（最高/最低）绘制圆点并标注H/L（红H/绿L）
+	// 在DIF线极值点（最高/最低）绘制实心三角（最高点倒三角、最低点正三角）
 	void DrawDifExtremeMark(CDC& memDC, int markX, int markY, bool isHigh);
 
 	// 绘制成交量柱状图（纯量柱，不含标题栏和网格）

@@ -577,37 +577,42 @@ namespace
 
 	// DIF 极值标记的实际绘制（不依赖类状态，故下沉为本文件内自由函数，
 	// 供 DrawMacdDIFExtremeMarks 与 CIndicatorChart::DrawDifExtremeMark 共用）
-	// 最高点红色圆圈H，最低点绿色圆圈L
+	// 最高点倒三角、最低点正三角（实心，直接标记在快线上）
 	void DrawDifMark(CDC& memDC, int markX, int markY, bool isHigh)
 	{
-		COLORREF color = isHigh ? COLOR_RED_UP : COLOR_GREEN_DOWN;
-		const int r = g_data.RDPI(8);   // 圆圈半径（足够包住H/L字母）
+		COLORREF color = isHigh ? COLOR_BG_PURPLE : COLOR_BG_DARK_GREEN;
+		const int w = g_data.RDPI(3);   // 三角半宽
+		const int h = g_data.RDPI(4);   // 三角半高
 
-		CString label = isHigh ? _T("H") : _T("L");
-		int oldBkMode = memDC.SetBkMode(TRANSPARENT);
+		// 最高点：倒三角（顶点朝下）；最低点：正三角（顶点朝上）
+		CPoint tri[3];
+		if (isHigh)
+		{
+			tri[0] = CPoint(markX, markY + h);
+			tri[1] = CPoint(markX - w, markY - h);
+			tri[2] = CPoint(markX + w, markY - h);
+		}
+		else
+		{
+			tri[0] = CPoint(markX, markY - h);
+			tri[1] = CPoint(markX - w, markY + h);
+			tri[2] = CPoint(markX + w, markY + h);
+		}
 
-		// 红绿实心圆圈
 		CBrush brush(color);
 		CPen pen(PS_SOLID, 1, color);
 		CBrush* pOldBrush = memDC.SelectObject(&brush);
 		CPen* pOldPen = memDC.SelectObject(&pen);
-		memDC.Ellipse(markX - r, markY - r, markX + r, markY + r);
+		memDC.Polygon(tri, 3);
 		memDC.SelectObject(pOldBrush);
 		memDC.SelectObject(pOldPen);
-
-		// 白色字母居中
-		memDC.SetTextColor(RGB(255, 255, 255));
-		memDC.TextOut(markX - memDC.GetTextExtent(label).cx / 2,
-			markY - memDC.GetTextExtent(label).cy / 2, label);
-		memDC.SetBkMode(oldBkMode);
 	}
 
-	// DIF 最高/最低点标记：最高点红色圆圈H标记，最低点绿色圆圈L标记
+	// DIF 最高/最低点标记：在快线（DIF）对应位置画实心三角（最高点倒三角、最低点正三角）
 	// 5分钟/30分钟模式优先展示最后一个交易日（可视序列末尾连续同fullTime日期）的极值，
 	// 可视序列无法界定日期（分时模式）时退回整个可视区间
 	void DrawMacdDIFExtremeMarks(CDC& memDC, const std::vector<MacdPoint>& pts,
-		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts,
-		int chartTop, int chartHeight)
+		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts)
 	{
 		if (pts.size() < 2)
 			return;
@@ -645,14 +650,11 @@ namespace
 			if (pts[i].dif > difHi) { difHi = pts[i].dif; difHiIdx = i; }
 			if (pts[i].dif < difLo) { difLo = pts[i].dif; difLoIdx = i; }
 		}
-		// H/L标记始终贴着MACD区域上下边缘绘制（圆心内缩一个半径）
-		const int markR = g_data.RDPI(8);
-		const int highMarkY = chartTop + markR;
-		const int lowMarkY = chartTop + chartHeight - markR;
+		// 三角标记直接标在快线（DIF）对应的位置上
 		if (difHiIdx >= 0)
-			DrawDifMark(memDC, pts[difHiIdx].x, highMarkY, true);
+			DrawDifMark(memDC, pts[difHiIdx].x, pts[difHiIdx].yDif, true);
 		if (difLoIdx >= 0 && difLoIdx != difHiIdx)
-			DrawDifMark(memDC, pts[difLoIdx].x, lowMarkY, false);
+			DrawDifMark(memDC, pts[difLoIdx].x, pts[difLoIdx].yDif, false);
 	}
 }
 
@@ -683,7 +685,7 @@ void CIndicatorChart::DrawMACDChart(CDC& memDC, int x, int y, int width, int hei
 	const std::vector<MacdPoint> pts = CollectMacdPoints(macdData, geom, x, width, startIndex, totalPts);
 	DrawMacdDIFDEALines(memDC, pts);
 	DrawMacdKDJOverlay(memDC, modelData, geom, x, y, width, height, startIndex, totalPts);
-	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts, y, height);
+	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts);
 
 	memDC.SelectObject(pOldPen);
 
@@ -1704,8 +1706,8 @@ void CIndicatorChart::DrawSectionGridAndTimeLabels(CDC& memDC, const TimelineDra
 }
 
 // ========== DrawDifExtremeMark ==========
-// 在DIF线的极值点（最高/最低）绘制标记：空心圆圈包住H/L字母，直接落在DIF线上
-// 最高点红色H，最低点绿色L
+// 在DIF线的极值点（最高/最低）绘制实心三角，直接落在DIF线上
+// 最高点倒三角，最低点正三角
 
 void CIndicatorChart::DrawDifExtremeMark(CDC& memDC, int markX, int markY, bool isHigh)
 {
