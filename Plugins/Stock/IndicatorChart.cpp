@@ -400,55 +400,43 @@ namespace
 		}
 	}
 
-	// 水上/水下最长柱索引（可视区间内正/负极值柱，分别标紫色/黑色）
-	void FindMacdExtremeBars(const std::vector<MACDData>& macdData, int totalPts, int startIndex,
-		int& maxPosIdx, int& maxNegIdx)
-	{
-		maxPosIdx = -1;
-		maxNegIdx = -1;
-		for (int i = 0; i < totalPts && (startIndex + i) < static_cast<int>(macdData.size()); i++)
-		{
-			int idx = startIndex + i;
-			if (!macdData[idx].valid)
-				continue;
-			double barVal = macdData[idx].bar;
-			if (barVal > 0 && (maxPosIdx < 0 || barVal > macdData[maxPosIdx].bar))
-				maxPosIdx = idx;
-			if (barVal < 0 && (maxNegIdx < 0 || barVal < macdData[maxNegIdx].bar))
-				maxNegIdx = idx;
-		}
-	}
-
 	// 绘制 MACD 柱状图（独立Y轴缩放）
+	// 颜色按趋势逐根判定（与上一根有效柱比较）：
+	// 水上：柱体变长（上升）深红，柱体缩短（回落）浅红；
+	// 水下：柱体继续变长（下行）深绿，柱体缩短（回升）浅绿。
+	// 支持段内二次上升/下降（未回到0轴即再次转向时按局部趋势换色）
 	void DrawMacdBars(CDC& memDC, const std::vector<MACDData>& macdData, const MacdGeom& geom,
 		int x, int y, int width, int height, int startIndex, int totalPts)
 	{
-		int maxPosIdx = -1, maxNegIdx = -1;
-		FindMacdExtremeBars(macdData, totalPts, startIndex, maxPosIdx, maxNegIdx);
-
-		for (int i = 0; i < totalPts && (startIndex + i) < static_cast<int>(macdData.size()); i++)
+		const int dataSize = static_cast<int>(macdData.size());
+		double prevBar = 0.0;   // 首柱以0轴为基准判断趋势
+		for (int i = 0; i < totalPts && (startIndex + i) < dataSize; i++)
 		{
 			int idx = startIndex + i;
 			if (!macdData[idx].valid)
+			{
+				prevBar = 0.0;   // 数据中断后重新以0轴为基准
 				continue;
+			}
 
+			const double barVal = macdData[idx].bar;
 			int barX = SlotCenterX(geom, x, width, i) - geom.barWidth / 2;
-			double barVal = macdData[idx].bar;
 			int barHeight = static_cast<int>(std::abs(barVal) * geom.barUnitY);
 			// 最小高度保护：数值极小时柱子至少2px，避免肉眼不可见
 			barHeight = max(2, barHeight);
 
 			COLORREF color;
-			if (maxPosIdx == idx)			// 水上最长柱：紫色
-				color = RGB(128, 0, 128);
-			else if (maxNegIdx == idx)		// 水下最长柱：黑色
-				color = RGB(0, 0, 0);
+			if (barVal >= 0)
+				color = (barVal >= prevBar) ? COLOR_MACD_BAR_UP_DARK : COLOR_MACD_BAR_UP_LIGHT;
 			else
-				color = (barVal >= 0) ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+				color = (barVal <= prevBar) ? COLOR_MACD_BAR_DOWN_DARK : COLOR_MACD_BAR_DOWN_LIGHT;
+
 			CBrush brush(color);
 			int barY = (barVal >= 0) ? geom.zeroY - barHeight : geom.zeroY;
 			memDC.FillRect(CRect(barX, barY, barX + geom.barWidth,
 				geom.zeroY + (barVal >= 0 ? 0 : barHeight)), &brush);
+
+			prevBar = barVal;
 		}
 	}
 
@@ -572,7 +560,7 @@ namespace
 		const double jRefValues[] = { 0.0, 100.0 };
 		DrawRefLines(memDC, x, width, jRefValues, 2, jToY, PS_DOT, COLOR_GRAY_MIDDLE, jMin, jMax);
 
-		CPen jPen(PS_SOLID, 1, COLOR_GREEN_DOWN);
+		CPen jPen(PS_SOLID, 1, COLOR_BG_PURPLE);
 		CPen* pOldJPen = memDC.SelectObject(&jPen);
 		bool jFirst = true;
 		for (int i = 0; i < totalPts && (startIndex + i) < static_cast<int>(kdjData.size()); i++)

@@ -30,6 +30,12 @@
 #define COLOR_DARK_ORANGE         RGB(199, 110, 0)    // 暗橙色
 #define COLOR_MACD_SUB            RGB(180, 180, 180)  // MACD辅助线浅灰色
 
+// MACD柱分段配色：以每段连续柱的最高峰/最低峰为界，峰前（上升/下降段）深色，峰后（回落段）浅色
+#define COLOR_MACD_BAR_UP_DARK    RGB(160, 20, 20)    // 水上红柱 0轴→最高峰（深红）
+#define COLOR_MACD_BAR_UP_LIGHT   RGB(235, 120, 120)  // 水上红柱 最高峰→0轴（浅红）
+#define COLOR_MACD_BAR_DOWN_DARK  RGB(0, 110, 30)     // 水下绿柱 0轴→最低峰（深绿）
+#define COLOR_MACD_BAR_DOWN_LIGHT RGB(120, 200, 130)  // 水下绿柱 最低峰→0轴（浅绿）
+
 // 涨幅/盈亏背景颜色
 #define COLOR_BG_LIGHT_RED        RGB(255, 159, 159)    // >= 5% 红色背景
 #define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
