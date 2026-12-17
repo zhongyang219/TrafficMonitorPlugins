@@ -10,7 +10,7 @@
 #define COLOR_WHITE               RGB(255, 255, 255)
 #define COLOR_BLACK               RGB(0, 0, 0)
 
-#define COLOR_RED_UP              RGB(179, 64, 65)    // 红色-上涨/盈利
+#define COLOR_RED_UP			  RGB(179, 64, 65)    // 红色-上涨/盈利
 #define COLOR_GREEN_DOWN          RGB(44, 144, 51)    // 绿色-下跌/亏损
 #define COLOR_GRAY_TEXT           RGB(102, 102, 102)  // 灰色文字
 #define COLOR_GRAY_GRID           RGB(200, 200, 200)  // 浅灰网格线
@@ -44,6 +44,7 @@
 #define COLOR_BG_LIGHT_GREEN      RGB(102, 255, 102)    // <= -5% 绿色背景
 #define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -5% 绿色背景
 #define COLOR_BG_DARK_GREEN       RGB(0, 30, 0)    // <= -10% 墨绿色背景
+#define COLOR_BG_DEEP_GREEN       RGB(0, 136, 153)    // <= -10% 墨绿色背景
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
 // sampleText 为将要绘制的完整文本，用于测量所需宽高；success 返回是否已创建缩放字体。

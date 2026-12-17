@@ -147,10 +147,13 @@ namespace
 		std::function<int(int)> markX;                                   // 可视索引 → 圆点X
 		std::function<int(int)> markY;                                   // 可视索引 → 圆点Y
 		std::function<void(int, int, int, bool)> drawArrow;              // (可视索引, markX, markY, 金叉?)
+		bool showArrows{ true };                                         // 是否绘制方向箭头
+		bool arrowOnlyLast{ false };                                     // 只在可视区间最近的一个金叉/死叉处画箭头（MACD图）
 	};
 
 	// 金叉死叉标记：方向反转时画箭头，同方向重复只画圆点（MACD/KDJ共用）
 	// 圆点大小与颜色、"重复信号是否画箭头"的规则在两处完全一致，故整体下沉
+	// 金叉实心圆点；死叉在 MACD 图中为空心圆点（hollowDeathDot），KDJ 保持实心
 	void DrawCrossSignalMarks(CDC& memDC,
 		const std::vector<CStockIndicator::MACDCrossSignal>& crossSignals,
 		int startIndex, int totalPts, const CrossMarkGeom& geom)
@@ -159,6 +162,22 @@ namespace
 		const int smallDotRadius = g_data.RDPI(2);
 		int oldBkMode = memDC.SetBkMode(TRANSPARENT);
 		int lastDrawnDir = 0; // 0=无, 1=金叉, -1=死叉
+
+		// arrowOnlyLast 模式下先定位可视区间内最后一个有效信号（仅用于决定箭头位置）
+		int lastSignalI = -1;
+		if (geom.arrowOnlyLast)
+		{
+			for (int i = totalPts - 1; i >= 0; --i)
+			{
+				int idx = startIndex + i;
+				if (idx < static_cast<int>(crossSignals.size())
+					&& crossSignals[idx] != CStockIndicator::MACDCrossSignal::None)
+				{
+					lastSignalI = i;
+					break;
+				}
+			}
+		}
 
 		for (int i = 0; i < totalPts && (startIndex + i) < static_cast<int>(crossSignals.size()); i++)
 		{
@@ -175,21 +194,23 @@ namespace
 				|| crossSignals[idx] == CStockIndicator::MACDCrossSignal::RepeatedDeathCross);
 			int curDir = isGolden ? 1 : -1;
 
-			// 方向反转时始终绘制箭头；同方向重复则只画圆点
-			bool drawArrow = !isRepeated || (curDir != lastDrawnDir);
-			if (drawArrow)
+			// 箭头：普通模式方向反转时绘制；arrowOnlyLast 模式只在最近一个信号处绘制
+			bool drawArrow = geom.showArrows && (geom.arrowOnlyLast
+				? (i == lastSignalI)
+				: (!isRepeated || (curDir != lastDrawnDir)));
+			if (drawArrow && geom.drawArrow)
 			{
 				geom.drawArrow(i, markX, markY, isGolden);
 				lastDrawnDir = curDir;
 			}
 
-			// 绘制圆点
+			// 绘制圆点：金叉实心，死叉在MACD图中空心
 			int r = (isRepeated && !drawArrow) ? smallDotRadius : dotRadius;
 			COLORREF dotColor = isGolden ? COLOR_RED_UP : COLOR_GREEN_DOWN;
 			CBrush dotBrush(dotColor);
 			CPen dotPen(PS_SOLID, 1, dotColor);
-			CBrush* pOldBrush = memDC.SelectObject(&dotBrush);
 			CPen* pOldDotPen = memDC.SelectObject(&dotPen);
+			CBrush* pOldBrush = memDC.SelectObject(&dotBrush);
 			memDC.Ellipse(markX - r, markY - r, markX + r, markY + r);
 
 			memDC.SelectObject(pOldBrush);
@@ -608,11 +629,12 @@ namespace
 		memDC.SelectObject(pOldPen);
 	}
 
-	// DIF 最高/最低点标记：在快线（DIF）对应位置画实心三角（最高点倒三角、最低点正三角）
+	// DIF 最高/最低点标记：在MACD区域上下边界处画实心三角（最高点倒三角、最低点正三角）
 	// 5分钟/30分钟模式优先展示最后一个交易日（可视序列末尾连续同fullTime日期）的极值，
 	// 可视序列无法界定日期（分时模式）时退回整个可视区间
 	void DrawMacdDIFExtremeMarks(CDC& memDC, const std::vector<MacdPoint>& pts,
-		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts)
+		const std::vector<STOCK::TimelinePoint>& timelinePoint, int totalPts,
+		int chartTop, int chartHeight)
 	{
 		if (pts.size() < 2)
 			return;
@@ -650,11 +672,14 @@ namespace
 			if (pts[i].dif > difHi) { difHi = pts[i].dif; difHiIdx = i; }
 			if (pts[i].dif < difLo) { difLo = pts[i].dif; difLoIdx = i; }
 		}
-		// 三角标记直接标在快线（DIF）对应的位置上
+		// 三角标记贴着MACD区域上下边界绘制（中心内缩半个三角高度，避免越界）
+		const int markHalfH = g_data.RDPI(4);
+		const int highMarkY = chartTop + markHalfH;
+		const int lowMarkY = chartTop + chartHeight - markHalfH;
 		if (difHiIdx >= 0)
-			DrawDifMark(memDC, pts[difHiIdx].x, pts[difHiIdx].yDif, true);
+			DrawDifMark(memDC, pts[difHiIdx].x, highMarkY, true);
 		if (difLoIdx >= 0 && difLoIdx != difHiIdx)
-			DrawDifMark(memDC, pts[difLoIdx].x, pts[difLoIdx].yDif, false);
+			DrawDifMark(memDC, pts[difLoIdx].x, lowMarkY, false);
 	}
 }
 
@@ -685,7 +710,7 @@ void CIndicatorChart::DrawMACDChart(CDC& memDC, int x, int y, int width, int hei
 	const std::vector<MacdPoint> pts = CollectMacdPoints(macdData, geom, x, width, startIndex, totalPts);
 	DrawMacdDIFDEALines(memDC, pts);
 	DrawMacdKDJOverlay(memDC, modelData, geom, x, y, width, height, startIndex, totalPts);
-	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts);
+	DrawMacdDIFExtremeMarks(memDC, pts, timelinePoint, totalPts, y, height);
 
 	memDC.SelectObject(pOldPen);
 
@@ -699,6 +724,8 @@ void CIndicatorChart::DrawMACDChart(CDC& memDC, int x, int y, int width, int hei
 	CrossMarkGeom markGeom;
 	markGeom.markX = [&](int i) { return SlotCenterX(geom, x, width, i); };
 	markGeom.markY = [&](int i) { return geom.zeroY - static_cast<int>(macdData[startIndex + i].dif * geom.unitY); };
+	// 所有金叉/死叉圆点照常绘制，仅最近一个金叉/死叉处保留箭头
+	markGeom.arrowOnlyLast = true;
 	// 箭头语义：金叉恒为红↑、死叉恒为绿↓（箭头头朝交叉方向）；
 	// 位置按交叉点DIF所在0轴上/下半区：0轴上方贴图表顶边，0轴下方贴底边，
 	// 箭头全部画在图表内部、不越过MACD图像边缘
@@ -1706,7 +1733,7 @@ void CIndicatorChart::DrawSectionGridAndTimeLabels(CDC& memDC, const TimelineDra
 }
 
 // ========== DrawDifExtremeMark ==========
-// 在DIF线的极值点（最高/最低）绘制实心三角，直接落在DIF线上
+// 在DIF线极值点（最高/最低）对应的X位置绘制实心三角（MACD图贴上下边界）
 // 最高点倒三角，最低点正三角
 
 void CIndicatorChart::DrawDifExtremeMark(CDC& memDC, int markX, int markY, bool isHigh)

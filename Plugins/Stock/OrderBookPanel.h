@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <StockDef.h>
 #include "Common.h"
@@ -72,6 +72,7 @@ private:
 		int contentH;
 		int rem;
 		int textX;
+		int priceColW{ 0 };   // 价格列固定宽度（买卖十档统一），保证两侧挂单量起点与背景宽度一致
 		// 计算第i行(0-based)的Y坐标
 		int RowY(int i) const
 		{
@@ -98,8 +99,9 @@ private:
 	// 辅助：绘制单行盘口文本（含小号后缀、右对齐后缀）
 	// x, y: 文本绘制坐标；rowWidth: 文本区宽度
 	// rowLeft, rowTop, rowHeight: 当前行的左边界、顶部、高度（基金净值紫色横线据此定位）
+	// priceColW: 价格列固定宽度（买卖共用），挂单量起点与背景宽度据此计算
 	void DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, int x, int y, int rowWidth,
-		int rowLeft, int rowTop, int rowHeight, STOCK::Volume maxVol);
+		int rowLeft, int rowTop, int rowHeight, STOCK::Volume maxVol, int priceColW);
 
 	// 辅助：绘制一组盘口行
 	void DrawPriceRows(CDC& memDC, const LayoutContext& lc, const std::vector<OrderBookRow>& rows, int startRow, STOCK::Volume maxVol);

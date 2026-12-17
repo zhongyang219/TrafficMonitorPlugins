@@ -703,12 +703,12 @@ void CFloatingWnd::DrawSingleColumnChart(CDC& memDC, const PaintGeom& g, const P
 
 	if (m_showTickDetail)
 		m_orderBookPanel.DrawTickDetail(memDC, chartWidth, g.w,
-			h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook);
+			h - headerHeight - indexBarHeight - singleBarHeight, m_orderBook);
 	else if (m_showChipPeak)
-		m_chipPeakPanel.Draw(memDC, chartWidth, g.w, h - headerHeight - indexBarHeight - relatedBarHeight,
+		m_chipPeakPanel.Draw(memDC, chartWidth, g.w, h - headerHeight - indexBarHeight - singleBarHeight,
 			realtimeData, chipData, timelinePoint, m_viewMode);
 	else
-		m_orderBookPanel.Draw(memDC, chartWidth, g.w, h - headerHeight - indexBarHeight - relatedBarHeight,
+		m_orderBookPanel.Draw(memDC, chartWidth, g.w, h - headerHeight - indexBarHeight - singleBarHeight,
 			m_orderBook, klineData, m_viewMode);
 }
 // ==================== OnPaint 子函数实现 ====================
@@ -727,7 +727,7 @@ PaintGeom CFloatingWnd::CalcPaintGeom(int w, int h)
 	g.headerHeight = g_data.RDPI(26);
 	g.xAxisLabelHeight = g_data.RDPI(20);
 	g.singleBarHeight = g_data.RDPI(20);
-	g.relatedBarHeight = g.singleBarHeight;
+	g.relatedBarHeight = g.singleBarHeight * 2;   // 关联股票栏高度翻倍（以中心为0轴绘制）
 	g.indexBarHeight = g.singleBarHeight;
 	int chartArea = h - g.headerHeight - g.relatedBarHeight - g.xAxisLabelHeight - g.indexBarHeight;
 	if (m_expandedMode)
@@ -888,7 +888,7 @@ void CFloatingWnd::PositionUIButtons(const PaintGeom& g)
 	int obTitleH = g_data.RDPI(16);
 	int obBtnW = g_data.RDPI(34);
 	int obBtnH = min(obTitleH, g_data.RDPI(16));
-	int obBtnTop = g.headerHeight + g.relatedBarHeight + (obTitleH - obBtnH) / 2;
+	int obBtnTop = g.headerHeight + g.singleBarHeight + (obTitleH - obBtnH) / 2;   // 与盘口标题栏对齐（均幅区下方）
 	bool showObBtns = !g.isIndexKLine;
 	SafeSetWindowPos(m_btnChipPeak, g.w - obBtnW, obBtnTop, obBtnW, obBtnH);
 	SafeShowWindow(m_btnChipPeak, showObBtns);
@@ -902,9 +902,14 @@ void CFloatingWnd::DrawStatusBars(CDC& memDC, const PaintGeom& g)
 {
 	// 关联股票栏
 	int relatedBarY = g.headerHeight;
-	memDC.FillSolidRect(0, relatedBarY, g.w, g.relatedBarHeight, RGB(240, 240, 240));
+	// 左侧图表区整块填充；右侧盘口列只填充均幅区所在的上半行，
+	// 下半行留给盘口标题栏，使其紧贴均幅区下方（不出现空白）
+	const int obColumnW = g.w - g.chartWidth;
+	memDC.FillSolidRect(0, relatedBarY, g.chartWidth, g.relatedBarHeight, RGB(240, 240, 240));
+	if (obColumnW > 0)
+		memDC.FillSolidRect(g.chartWidth, relatedBarY, obColumnW, g.singleBarHeight, RGB(240, 240, 240));
 	memDC.SetBkMode(TRANSPARENT);
-	m_statusBarPanel.DrawRelatedStatusBar(memDC, g.w, relatedBarY, g.singleBarHeight, m_stock_id, m_viewMode);
+	m_statusBarPanel.DrawRelatedStatusBar(memDC, g.w, relatedBarY, g.relatedBarHeight, m_stock_id, m_viewMode);
 
 	std::vector<std::wstring> relatedCodes = g_data.GetRelatedStockCodes(m_stock_id);
 	bool isRelatedMode = !relatedCodes.empty();
@@ -923,7 +928,7 @@ void CFloatingWnd::DrawStatusBars(CDC& memDC, const PaintGeom& g)
 			{
 				int midX = avgAreaX + off;
 				memDC.MoveTo(midX, relatedBarY);
-				memDC.LineTo(midX, relatedBarY + g.singleBarHeight);
+				memDC.LineTo(midX, relatedBarY + g.singleBarHeight);   // 均幅区域保持原来单行高度
 			}
 			memDC.SelectObject(pOldPen);
 			pen.DeleteObject();
@@ -1130,7 +1135,7 @@ void CFloatingWnd::DrawAuctionView(CDC& memDC, const PaintGeom& g, const PaintDa
 		int obTitleH = g_data.RDPI(16);
 		int obBtnW = g_data.RDPI(34);
 		int obBtnH = min(obTitleH, g_data.RDPI(16));
-		int obBtnTop = headerHeight + relatedBarHeight + (obTitleH - obBtnH) / 2;
+		int obBtnTop = headerHeight + g.singleBarHeight + (obTitleH - obBtnH) / 2;   // 与盘口标题栏对齐（均幅区下方）
 		bool showObBtns = !isIndexKLine;
 		SafeSetWindowPos(m_btnChipPeak, w - obBtnW, obBtnTop, obBtnW, obBtnH);
 		SafeShowWindow(m_btnChipPeak, showObBtns);
@@ -1149,7 +1154,8 @@ void CFloatingWnd::DrawAuctionView(CDC& memDC, const PaintGeom& g, const PaintDa
 
 	if (!isIndexKLine)
 	{
-		m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook, klineData, m_viewMode);
+		// 盘口标题栏紧贴均幅区下方，内容区高度按单行栏高计算
+		m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - g.singleBarHeight, m_orderBook, klineData, m_viewMode);
 	}
 }
 
@@ -1324,12 +1330,12 @@ void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const Paint
 	if (m_showTickDetail)
 	{
 		m_orderBookPanel.DrawTickDetail(memDC, chartWidth, w,
-			h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook);
+			h - headerHeight - indexBarHeight - g.singleBarHeight, m_orderBook);
 	}
 	else if (m_showChipPeak)
-		m_chipPeakPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, realtimeData, d.chipData, timelinePoint, m_viewMode);
+		m_chipPeakPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - g.singleBarHeight, realtimeData, d.chipData, timelinePoint, m_viewMode);
 	else
-		m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - relatedBarHeight, m_orderBook, klineData, m_viewMode);
+		m_orderBookPanel.Draw(memDC, chartWidth, w, h - headerHeight - indexBarHeight - g.singleBarHeight, m_orderBook, klineData, m_viewMode);
 }
 
 // 绘制分屏中的一列图表（走势图 + 成交量 + MACD + 可选的KDJ/W&R/RSI）
@@ -1599,7 +1605,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 	{
 		const int stockListWidth = g_data.RDPI(65);
 		const int headerHeight = g_data.RDPI(26);
-		const int relatedBarHeight = g_data.RDPI(20);  // 关联股票栏高度
+		const int relatedBarHeight = g_data.RDPI(40);  // 关联股票栏高度（2行高，位于标题栏下方）
 		const int titleH = g_data.RDPI(16);
 		const int rowHeight = g_data.RDPI(35);
 		const int listTop = headerHeight + relatedBarHeight + titleH + g_data.RDPI(2);
@@ -1696,7 +1702,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			const int yAxisWidth = g_data.RDPI(priceWidth);
 			const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 			const int headerHeight = g_data.RDPI(26);
-			const int relatedBarHeight = g_data.RDPI(20);
+			const int relatedBarHeight = g_data.RDPI(40);
 			const int xAxisLabelHeight = g_data.RDPI(20);
 			const int indexBarHeight = g_data.RDPI(20);
 			const int titleH = g_data.RDPI(16);
@@ -1725,7 +1731,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 			const int stockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 			// 与OnPaint布局一致：标题栏+关联股票栏下方是价格图区起点，MA按钮顶 = 指标区起点+标题栏
 			const int headerHeight = g_data.RDPI(26);
-			const int relatedBarHeight = g_data.RDPI(20);
+			const int relatedBarHeight = g_data.RDPI(40);
 			const int xAxisLabelHeight = g_data.RDPI(20);
 			const int indexBarHeight = g_data.RDPI(20);
 			const int titleH = g_data.RDPI(16);
@@ -1854,7 +1860,7 @@ void CFloatingWnd::OnLButtonDown(UINT nFlags, CPoint point)
 		const int dragYAxisWidth = g_data.RDPI(priceWidth);
 		const int dragStockListWidth = (m_showStockList && m_viewMode != UI_VIEW_TIMELINE) ? g_data.RDPI(65) : 0;
 		const int dragChartLeft = dragStockListWidth + dragYAxisWidth;
-		const int dragHeaderHeight = g_data.RDPI(26) + g_data.RDPI(20);  // 标题栏+关联股票栏
+		const int dragHeaderHeight = g_data.RDPI(26) + g_data.RDPI(40);  // 标题栏+关联股票栏（2行高）
 		// 分时界面分屏：三列图表均可开始拖动（30分钟/5分钟/分时）
 		int dragCol = -1;
 		if (m_viewMode == UI_VIEW_TIMELINE)
@@ -2262,7 +2268,7 @@ void CFloatingWnd::OnMouseMove(UINT nFlags, CPoint point)
 	const int headerHeight = g_data.RDPI(26);
 	const int xAxisLabelHeight = g_data.RDPI(20);
 	const int singleBarHeight = g_data.RDPI(20);
-	const int relatedBarHeight = singleBarHeight;  // 关联股票栏高度（1行，位于标题栏下方）
+	const int relatedBarHeight = singleBarHeight * 2;  // 关联股票栏高度（2行高，位于标题栏下方）
 	const int indexBarHeight = singleBarHeight;    // 底部系统状态栏高度（1行）
 
 	// 统一布局：标题栏 + 关联股票栏 + 走势图(2/5) + 成交量(1/5) + MACD(1/5) + KDJ(1/5) + 时间标签 + 底部系统状态栏

@@ -13,7 +13,7 @@ void CChipPeakPanel::Draw(CDC& memDC, int left, int right, int height, const STO
 {
 	// 按比例分配行高，与盘口面板一致
 	const int totalRows = 19;
-	const int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);  // 主标题栏+管理股票栏高度
+	const int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);  // 主标题栏+平均涨跌幅行，标题栏紧贴其下方
 	const int obTitleH = g_data.RDPI(16);       // 盘口标题栏高度，与走势图标题栏一致
 	const int topOffset = headerHeight + obTitleH;  // 内容从主标题栏+盘口标题栏下方开始
 	const int panelW = right - left;

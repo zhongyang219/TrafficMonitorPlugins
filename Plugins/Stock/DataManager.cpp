@@ -1224,11 +1224,8 @@ RelatedDiffRange CDataManager::GetRelatedDiffRange(const std::wstring& code)
 	if (it == m_related_diff_range.end())
 		return { 0.0, 0.0 };   // 无数据：最低/最高默认都给0
 
-	// 区间始终包含0：最高比0低则取0，最低比0高也取0
-	RelatedDiffRange range = it->second;
-	if (range.maxVal < 0.0) range.maxVal = 0.0;
-	if (range.minVal > 0.0) range.minVal = 0.0;
-	return range;
+	// 直接返回当日真实的最低/最高涨跌幅（不再强制区间包含0）
+	return it->second;
 }
 
 RelatedConsensusSnapshot CDataManager::GetRelatedConsensusSnapshot(const std::wstring& stockId)

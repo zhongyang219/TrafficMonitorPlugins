@@ -34,6 +34,7 @@ private:
 		double minAvgDiff = 0.0;
 		double avgDiffPercent = 0.0;
 		double maxAvgDiff = 0.0;
+		double openAvgDiff = 0.0;     // 开盘时的平均涨跌幅（各关联股票开盘涨跌幅的均值）
 		CString minAvgValueStr;
 		CString avgValueStr;
 		CString maxAvgValueStr;

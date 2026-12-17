@@ -55,7 +55,7 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 	// 0=最高/最低, 1-5=卖五~卖一, (选线分割不占行，在卖一与买一之间), 6-10=买一~买五,
 	// 11=累计净流入, 12-21=10行成交明细, 22=区间净流入
 	const int totalRows = 23;
-	const int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);
+	const int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);   // 主标题栏+平均涨跌幅行，盘口标题栏紧贴其下方
 	const int obTitleH = g_data.RDPI(16);
 	const int topOffset = headerHeight + obTitleH;
 	const int panelW = right - left;
@@ -137,12 +137,22 @@ void COrderBookPanel::Draw(CDC& memDC, int left, int right, int height, const Ma
 		}
 	}
 
+	// 价格列固定宽度：取买卖十档价格文本的最大宽度（另加少量余量兼容粗体版价格），
+	// 使买/卖两侧的挂单量起点与背景条可用宽度完全一致（同挂单量得到同宽度背景）
+	{
+		int maxPriceW = 0;
+		for (const auto& r : askRows) maxPriceW = max(maxPriceW, memDC.GetTextExtent(r.strPrice).cx);
+		for (const auto& r : bidRows) maxPriceW = max(maxPriceW, memDC.GetTextExtent(r.strPrice).cx);
+		lc.priceColW = maxPriceW + g_data.RDPI(2);
+		m_layout.priceColW = lc.priceColW;
+	}
+
 	DrawPriceRows(memDC, lc, askRows, 1, maxVol);
 	DrawPriceRows(memDC, lc, bidRows, 6, maxVol);
 
 	// 选线分割（净比00，画在卖一与买一之间，不单独占行）
 	// 在买卖行绘制之后再画，避免被买一/卖一背景色盖住；2px线以两行边界为中线（上下各1px）
-	DrawNetRatio00Ex(memDC, lc, book, lc.RowY(6) - 1);
+	//DrawNetRatio00Ex(memDC, lc, book, lc.RowY(6) - 1);
 
 	// 11: 累计净流入（整日）——直接读模型缓存值
 	DrawNetInflowRow(memDC, lc, 11, L"累计净流入", book.GetCumNetInflow());
@@ -305,7 +315,7 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 	m_layoutValid = false;
 
 	// 内容区域（盘口标题栏下方）
-	int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);
+	int headerHeight = g_data.RDPI(26) + g_data.RDPI(20);   // 主标题栏+平均涨跌幅行，盘口标题栏紧贴其下方
 	int obTitleH = g_data.RDPI(16);
 	int topOffset = headerHeight + obTitleH;
 	int contentH = height - obTitleH;
@@ -429,8 +439,9 @@ void COrderBookPanel::DrawTickDetail(CDC& memDC, int left, int right, int height
 // ============================================================================
 
 void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, int x, int y, int rowWidth,
-	int rowLeft, int rowTop, int rowHeight, STOCK::Volume maxVol)
+	int rowLeft, int rowTop, int rowHeight, STOCK::Volume maxVol, int priceColW)
 {
+	(void)maxVol;   // 累计成交量背景列已移除，最大值仅原背景条使用
 	COLORREF textColor;
 	if (row.darkBackground)
 		textColor = RGB(255, 255, 255);
@@ -503,28 +514,11 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 		return;
 	}
 
-	int volumeX = x + nPriceWidth;
-	int volWidth = (rowWidth - nPriceWidth) / 2; // 预留一半宽度给成交量，另一半给累计成交量和瞬时变化量
-	//背景色统一先画，再画文字：累计成交量背景画在挂单量背景之后、所有文字之前，
-	//避免累计背景矩形覆盖挂单量文字（挂单量带"/min"时文字更宽，容易被右侧背景压住）
-
-	//绘制挂单量背景色，默认用淡蓝色
-	int volBackWidth = volWidth * row.orderRatio;
-	memDC.FillSolidRect(volumeX + 3, y + 1, volBackWidth - 2, rowHeight - 1, row.volumeColor);
-
-	// 累计买卖占比背景色（先于所有文字绘制，避免覆盖挂单量文字）
-	// 有排队规则时照样绘制（长度基于累计成交量计算，与普通行一致），只是文字换成剩余排队量
-	if (row.totalVol > 0)
-	{
-		double widthRatio = static_cast<double>(row.totalVol) / maxVol;
-		int curWidth = static_cast<int>(std::round(volWidth * widthRatio));
-		if (curWidth < 1) curWidth = 1;
-		int sumVolBuyX = volumeX + volWidth + 2;
-		int buyWidth = static_cast<int>(curWidth * row.sumVolRatio);
-		memDC.FillSolidRect(sumVolBuyX, y + 1, buyWidth, rowHeight - 1, RGB(255, 159, 159));
-		int sellWidth = curWidth - buyWidth;
-		memDC.FillSolidRect(sumVolBuyX + buyWidth, y + 1, sellWidth, rowHeight - 1, RGB(95, 255, 50));
-	}
+	int volumeX = x + priceColW;   // 价格列固定宽度：买卖两侧挂单量起点完全对齐
+	int volWidth = rowWidth - priceColW; // 原累计成交量背景列已合并，可用宽度扩展到右侧整块
+	// 背景色先画，再画文字：整块区域统一显示挂单量背景色，长度仍按挂单量占比缩放
+	int volBackWidth = static_cast<int>(volWidth * row.orderRatio);
+	memDC.FillSolidRect(volumeX + 3, y + 4, volBackWidth - 2, rowHeight - 4, row.volumeColor);
 
 	CFont* oldFont = memDC.GetCurrentFont();
 	LOGFONT lf;
@@ -532,17 +526,17 @@ void COrderBookPanel::DrawOrderBookRowText(CDC& memDC, const OrderBookRow& row, 
 	CFont smallFont;
 	smallFont.CreateFontIndirect(&lf);
 	memDC.SelectObject(&smallFont);
-	memDC.SetTextColor(row.darkBackground ? RGB(255, 255, 200) : textColor);
+	memDC.SetTextColor(volBackWidth > memDC.GetTextExtent(row.strVolume).cx ? COLOR_WHITE : COLOR_BLACK); //
 	memDC.TextOut(volumeX, y + g_data.RDPI(1), row.strVolume);
 
 	// 右对齐绘制累计成交量/剩余排队量与瞬时变化量（背景已在前面统一绘制，这里只画文字）
 	// 布局：[...strVol] [diffVol] [sumVol/remainVol] 右边距
 	int rightEdge = x + rowWidth - g_data.RDPI(4);
 	{
-		const CString& rightText = row.remainVol.IsEmpty() ? row.sumVol : row.remainVol;
+		const CString& rightText = /*row.remainVol.IsEmpty() ? row.sumVol :*/ row.remainVol;
 		if (!rightText.IsEmpty())
 		{
-			COLORREF rightColor = row.remainVol.IsEmpty() ? row.sumVolColor : row.remainVolColor;
+			COLORREF rightColor = /*row.remainVol.IsEmpty() ? row.sumVolColor :*/ row.remainVolColor;
 			memDC.SetTextColor(rightColor);
 			int cumVolW = memDC.GetTextExtent(rightText).cx;
 			memDC.TextOut(rightEdge - cumVolW, y + g_data.RDPI(1), rightText);
@@ -566,7 +560,7 @@ int COrderBookPanel::GetNetRatioColorIndex(double ratio)
 	return 2;
 }
 
-// 从模型行数据构建渲染行（价格/量/后缀格式化为文本），不做数据查询
+// 从模型行数据构建渲染行（价格/量/后缀格式化为文本），不做数据查询  卖盘
 COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook& book, int idx, long long delta) const
 {
 	MarketOrderBook::Level level = book.GetAsk(idx);
@@ -582,7 +576,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 	}
 	row.strPrice = book.IsETF() ? CCommon::FormatETFPrice(price) : CCommon::FormatFloat(price);
 	row.strVolume = CString(_T(" ")) + FormatVolWan(volume);
-	row.volumeColor = RGB(163, 255, 172);
+	row.volumeColor = RGB(51, 255, 51);//
 
 	// 累计成交量（卖盘显示主动买成交量，模型缓存值直接读取）
 	auto cumVol = book.GetCumVol(price);
@@ -688,7 +682,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 		row.sumVolRatio = cumVol.second == 0 ? 1 : (double)cumVol.first / row.totalVol;
 		row.sumVolColor = RGB(0, 100, 0);
 	}
-	row.volumeColor = RGB(254, 202, 215);
+	row.volumeColor = RGB(255, 112, 121);// RGB(255, 102, 135);
 	row.priceColor = COLOR_GREEN_DOWN;
 	if (book.IsLowestPrice(price))
 	{
@@ -715,7 +709,7 @@ void COrderBookPanel::DrawPriceRows(CDC& memDC, const LayoutContext& lc, const s
 		int y = lc.RowY(startRow + i);
 		int h = lc.RowH(startRow + i);
 		int textVCenter = max(0, (h - memDC.GetTextExtent(rows[i].strPrice).cy) / 2);
-		DrawOrderBookRowText(memDC, rows[i], lc.textX, y + textVCenter, lc.right - lc.textX, lc.left, y, h, maxVol);
+		DrawOrderBookRowText(memDC, rows[i], lc.textX, y + textVCenter, lc.right - lc.textX, lc.left, y, h, maxVol, lc.priceColW);
 	}
 }
 
