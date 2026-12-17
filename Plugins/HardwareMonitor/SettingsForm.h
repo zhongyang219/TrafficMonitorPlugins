@@ -88,6 +88,8 @@ namespace HardwareMonitor {
 
         void listBox_SelectedIndexChanged(System::Object^ sender, System::EventArgs^ e);
         void OnDecimalPlaceComboBoxSelectedIndexChanged(Object^ sender, EventArgs^ e);
+        void FormatUnit(Object^ sender, ListControlConvertEventArgs^ e);
+        void UpdateNotifyUnit(String^ unit, Decimal value);
         void OnFormClosing(Object^ sender, FormClosingEventArgs^ e);
         void ListBox_DrawItem(Object^ sender, DrawItemEventArgs^ e);
 
@@ -334,7 +336,7 @@ namespace HardwareMonitor {
             this->unitCombo->FormattingEnabled = true;
             resources->ApplyResources(this->unitCombo, L"unitCombo");
             this->unitCombo->Name = L"unitCombo";
-            this->unitCombo->SelectedIndexChanged += gcnew System::EventHandler(this, &SettingsForm::unitCombo_SelectedIndexChanged);
+            this->unitCombo->SelectionChangeCommitted += gcnew System::EventHandler(this, &SettingsForm::unitCombo_SelectionChangeCommitted);
             // 
             // moveUpButton
             // 
@@ -382,7 +384,7 @@ namespace HardwareMonitor {
     private: System::Void addItemBtn_Click(System::Object^ sender, System::EventArgs^ e);
     private: System::Void specifyValueWidthCheck_CheckedChanged(System::Object^ sender, System::EventArgs^ e);
     private: System::Void valueWidthEdit_ValueChanged(System::Object^ sender, System::EventArgs^ e);
-    private: System::Void unitCombo_SelectedIndexChanged(System::Object^ sender, System::EventArgs^ e);
+    private: System::Void unitCombo_SelectionChangeCommitted(System::Object^ sender, System::EventArgs^ e);
     private: System::Void moveUpButton_Click(System::Object^ sender, System::EventArgs^ e);
     private: System::Void moveDownButton_Click(System::Object^ sender, System::EventArgs^ e);
     private: System::Void SettingsForm_Resize(System::Object^ sender, System::EventArgs^ e);

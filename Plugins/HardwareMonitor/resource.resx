@@ -229,6 +229,15 @@
   <data name="Temperature" xml:space="preserve">
     <value>Temperature</value>
   </data>
+  <data name="AutoUnit" xml:space="preserve">
+    <value>Auto</value>
+  </data>
+  <data name="AutoUnitNotifyLabel" xml:space="preserve">
+    <value>Notify above (KB/s):</value>
+  </data>
+  <data name="NotifyLabel" xml:space="preserve">
+    <value>Show notification when value exceeds:</value>
+  </data>
   <data name="Throughput" xml:space="preserve">
     <value>Throughput</value>
   </data>
