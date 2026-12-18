@@ -14,13 +14,7 @@ struct AvgDiffStats
 	double minVal;
 	double maxVal;
 	double currentVal;
-};
-
-// 关联股票单只股票的当日涨跌幅区间（最低/最高）
-struct RelatedDiffRange
-{
-	double minVal;
-	double maxVal;
+	double openVal;      // 开盘（当日第一个采样）均幅
 };
 
 // 股票数据库管理类
@@ -145,14 +139,6 @@ public:
 		const STOCK::ChipDistribution& chipData);
 	bool LoadLatestChipDistribution(const std::wstring& stockCode,
 		STOCK::ChipDistribution& chipData);
-
-	// 关联股票均幅统计
-	bool SaveAvgDiffStats(const std::wstring& stockCode, double minVal, double maxVal, double currentVal);
-	AvgDiffStats LoadAvgDiffStats(const std::wstring& stockCode);
-
-	// 关联股票单只股票的当日涨跌幅区间
-	bool SaveRelatedDiffRange(const std::wstring& stockCode, double minVal, double maxVal);
-	RelatedDiffRange LoadRelatedDiffRange(const std::wstring& stockCode);
 
 	// 基金净值按分钟缓存
 	bool SaveFundNavCache(const std::wstring& stockCode,

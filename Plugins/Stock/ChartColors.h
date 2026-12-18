@@ -37,13 +37,13 @@
 #define COLOR_MACD_BAR_DOWN_LIGHT RGB(120, 200, 130)  // 水下绿柱 最低峰→0轴（浅绿）
 
 // 涨幅/盈亏背景颜色
-#define COLOR_BG_LIGHT_RED        RGB(255, 159, 159)    // >= 5% 红色背景
-#define COLOR_BG_RED              RGB(220, 80, 80)    // >= 5% 红色背景
-#define COLOR_BG_DEEP_RED         RGB(160, 20, 20)    // >= 10% 深红色背景
-#define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 10% 紫色背景
-#define COLOR_BG_LIGHT_GREEN      RGB(102, 255, 102)    // <= -5% 绿色背景
-#define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -5% 绿色背景
-#define COLOR_BG_DARK_GREEN       RGB(0, 30, 0)    // <= -10% 墨绿色背景
+#define COLOR_BG_LIGHT_RED        RGB(255, 159, 159)    // 0- 3% 红色背景
+#define COLOR_BG_RED              RGB(220, 80, 80)    // >= 6% 红色背景
+#define COLOR_BG_DEEP_RED         RGB(160, 20, 20)    // >= 3-6% 深红色背景
+#define COLOR_BG_PURPLE           RGB(160, 50, 160)   // >= 6% 紫色背景
+#define COLOR_BG_LIGHT_GREEN      RGB(0, 205, 3)    // <= 0~-3% 绿色背景
+#define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -3~-6% 绿色背景
+#define COLOR_BG_DARK_GREEN       RGB(0, 30, 0)    // <= -6% 墨绿色背景
 #define COLOR_BG_DEEP_GREEN       RGB(0, 136, 153)    // <= -10% 墨绿色背景
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
@@ -118,4 +118,25 @@ constexpr int AXIS_LABEL_FONT_SCALE = 92;    // 坐标轴刻度标签（左侧�
 inline bool CreateScaledUiFont(CDC& dc, CFont& outFont, int scalePercent = AXIS_LABEL_FONT_SCALE)
 {
 	return CreateFittedTitleFont(dc, _T("0123456789"), 100000, 100000, outFont, 9, scalePercent);
+}
+
+inline COLORREF GetChangeColor(double diffPercent)
+{
+	COLORREF bgColor = COLOR_LIGHT_RED_BG;
+	if (diffPercent >= 0.0)
+	{
+		// 红：>=6 紫/深红，>=3 红，其余浅红
+		if (diffPercent >= 6.0) { bgColor = COLOR_BG_PURPLE; }
+		else if (diffPercent >= 3.0) { bgColor = COLOR_BG_DEEP_RED; }
+		else { bgColor = COLOR_BG_RED; }
+	}
+	else
+	{
+		// 绿：>=6 墨绿，>=3 绿，其余浅绿
+		if (diffPercent <= -6.0) { bgColor = COLOR_BG_DARK_GREEN; }
+		else if (diffPercent <= -3.0) { bgColor = COLOR_BG_GREEN; }
+		else { bgColor = COLOR_BG_LIGHT_GREEN; }
+	}
+
+	return bgColor;
 }

@@ -5,6 +5,25 @@
 
 // 状态栏/标题栏/持仓信息面板绘制
 // 职责：绘制主标题栏、分时持仓信息栏、K线持仓信息栏、K线信息面板
+// DrawRelatedStatusBar 使用的中间数据结构
+struct RelatedBarContext
+{
+	std::wstring primaryCode;     // 主股票 code（配置了关联股票的那只）
+	CString      primaryName;     // 主股票名称（用于告警消息）
+	std::map<std::wstring, float> relatedCodes;
+	bool isRelatedMode = false;
+	bool showAvgDiff = false;
+	double minAvgDiff = 0.0;
+	double avgDiffPercent = 0.0;
+	double maxAvgDiff = 0.0;
+	double openAvgDiff = 0.0;     // 开盘时的平均涨跌幅（各关联股票开盘涨跌幅的均值）
+	CString minAvgValueStr;
+	CString avgValueStr;
+	CString openAvgValueStr;
+	CString maxAvgValueStr;
+	CString trendArrowStr;
+};
+
 class CStatusBarPanel
 {
 public:
@@ -22,25 +41,8 @@ public:
 	// 关联股票方向一致性告警的公共入口（FloatingWnd 在 OnPaint 末尾调用，避开绘制状态里弹窗）
 	static void CheckRelatedConsensusAlertForStock(const std::wstring& stockId);
 
+	static void ComputeAvgDiffStats(RelatedBarContext& ctx);
 private:
-	// DrawRelatedStatusBar 使用的中间数据结构
-	struct RelatedBarContext
-	{
-		std::wstring primaryCode;     // 主股票 code（配置了关联股票的那只）
-		CString      primaryName;     // 主股票名称（用于告警消息）
-		std::vector<std::wstring> relatedCodes;
-		bool isRelatedMode = false;
-		bool showAvgDiff = false;
-		double minAvgDiff = 0.0;
-		double avgDiffPercent = 0.0;
-		double maxAvgDiff = 0.0;
-		double openAvgDiff = 0.0;     // 开盘时的平均涨跌幅（各关联股票开盘涨跌幅的均值）
-		CString minAvgValueStr;
-		CString avgValueStr;
-		CString maxAvgValueStr;
-		CString trendArrowStr;
-	};
-
 	// 从 g_data 取关联股票/均幅数据，产出绘制上下文
 	static RelatedBarContext BuildRelatedBarContext(const std::wstring& stockId, int viewMode);
 

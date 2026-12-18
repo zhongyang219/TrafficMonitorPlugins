@@ -327,7 +327,7 @@ CString CCommon::prefixFormat(double value, const CString& suffix)
 	CString str;
 	if (value >= 0)
 	{
-		str.Format(_T("+%.2f"), value);
+		str.Format(_T("%.2f"), value);
 	}
 	else
 	{

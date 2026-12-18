@@ -127,7 +127,7 @@ public:
 	static bool IsFundCode(const std::wstring& code);
 
 	// 根据涨跌幅百分比获取颜色
-	// >= 5%: 紫色, 0%~5%: 红色, -5%~0%: 绿色, <= -5%: 墨绿色
+	// // >= 6%: 紫色, 3%~6%: 深红色,0-3%浅红色； <=-6% 蓝绿色，-6%~-3%墨绿色,-3%~0%绿色
 	static COLORREF GetProfitLossColor(double percent);
 
 	// 判断当前是否在交易时间（A股：9:15-11:30, 12:55-15:00，非周末）

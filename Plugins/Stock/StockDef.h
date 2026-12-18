@@ -489,6 +489,11 @@ namespace STOCK
 		bool IsCurrentPrice(Price price) const { return currentPrice > 0 && price == currentPrice; }
 
 		double GetPriceChange() const;
+		double CurrentPriceChange() const { return prevClosePrice > 0 ? (currentPrice - prevClosePrice) / prevClosePrice * 100 : 0; }
+		double OpenPriceChange() const { return prevClosePrice > 0 ? (openPrice - prevClosePrice) / prevClosePrice * 100 : 0; }
+
+		double HighPriceChange() const { return prevClosePrice > 0 ? (highPrice - prevClosePrice) / prevClosePrice * 100 : 0; }
+		double LowPriceChange() const { return prevClosePrice > 0 ? (lowPrice - prevClosePrice) / prevClosePrice * 100 : 0; }
 	};
 
 	// 集合竞价快照数据点

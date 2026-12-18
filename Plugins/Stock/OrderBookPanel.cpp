@@ -610,10 +610,10 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 			row.diffVolColor = COLOR_RED_UP;
 		}
 	}
-	row.priceColor = COLOR_RED_UP;
+	row.priceColor = COLOR_GREEN_DOWN;
 	if (book.IsHighestPrice(price))
 	{
-		row.priceColor = RGB(128, 0, 128);
+		row.priceColor = RGB(0, 100, 0);
 		row.bold = true;
 	}
 
@@ -622,7 +622,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildAskRow(const MarketOrderBook
 	{
 		row.bFirst = true;
 		row.fillBackground = true;
-		row.backgroundColor = RGB(255, 27, 27);
+		row.backgroundColor = RGB(0, 205, 3);
 	}
 
 	row.orderRatio = book.GetOrderRowRatio(level.volume);
@@ -683,10 +683,10 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 		row.sumVolColor = RGB(0, 100, 0);
 	}
 	row.volumeColor = RGB(255, 112, 121);// RGB(255, 102, 135);
-	row.priceColor = COLOR_GREEN_DOWN;
+	row.priceColor = COLOR_RED_UP;
 	if (book.IsLowestPrice(price))
 	{
-		row.priceColor = RGB(0, 100, 0);
+		row.priceColor = RGB(128, 0, 128);
 		row.bold = true;
 	}
 
@@ -695,7 +695,7 @@ COrderBookPanel::OrderBookRow COrderBookPanel::BuildBidRow(const MarketOrderBook
 	{
 		row.bFirst = true;
 		row.fillBackground = true;
-		row.backgroundColor = RGB(0, 205, 3);
+		row.backgroundColor = RGB(255, 27, 27);
 	}
 
 	row.orderRatio = book.GetOrderRowRatio(level.volume);

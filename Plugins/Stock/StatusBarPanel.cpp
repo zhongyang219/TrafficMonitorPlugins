@@ -108,58 +108,17 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 
 namespace
 {
-	// 开盘平均涨跌幅缓存：开盘后数据齐全时计算一次并常驻内存，跨交易日自动失效重算
-	struct OpenAvgDiffCacheEntry
+	// 老库（无开盘均幅字段）或异常值兜底：开盘均幅是当日第一个采样值，必然落在当日最低/最高之间
+	double ClampOpenAvgDiff(double openAvgDiff, double minAvgDiff, double maxAvgDiff)
 	{
-		int    dayKey = 0;    // 缓存所属日期 key（YYYYMMDD）
-		double value = 0.0;   // 开盘时的平均涨跌幅
-	};
-	std::map<std::wstring, OpenAvgDiffCacheEntry> g_openAvgDiffCache;
-	std::mutex g_openAvgDiffCacheMutex;
-
-	int GetTodayKey()
-	{
-		time_t now = time(nullptr);
-		tm localTm = {};
-		localtime_s(&localTm, &now);
-		return (localTm.tm_year + 1900) * 10000 + (localTm.tm_mon + 1) * 100 + localTm.tm_mday;
-	}
-
-	// 取开盘平均涨跌幅：命中当日缓存直接返回；未命中时计算并缓存（数据未就绪则回退且不缓存）
-	double GetOpenAvgDiff(const std::wstring& stockId, const std::vector<std::wstring>& relatedCodes, double fallback)
-	{
-		std::lock_guard<std::mutex> lock(g_openAvgDiffCacheMutex);
-		const int todayKey = GetTodayKey();
-		auto it = g_openAvgDiffCache.find(stockId);
-		if (it != g_openAvgDiffCache.end() && it->second.dayKey == todayKey)
-			return it->second.value;
-
-		double openSum = 0.0;
-		int openCount = 0;
-		for (const auto& code : relatedCodes)
-		{
-			auto sd = g_data.GetStockData(code);
-			if (!sd || !sd->info.is_ok) continue;
-			const auto& info = sd->info;
-			if (info.prevClosePrice > 0 && info.openPrice > 0)
-			{
-				openSum += (static_cast<double>(info.openPrice) - info.prevClosePrice) / info.prevClosePrice * 100.0;
-				++openCount;
-			}
-		}
-		// 数据未全部就绪时不缓存，下次继续尝试（保持原有回退行为）
-		if (openCount <= 0 || openCount < static_cast<int>(relatedCodes.size()))
-			return fallback;
-
-		OpenAvgDiffCacheEntry entry;
-		entry.dayKey = todayKey;
-		entry.value = openSum / openCount;
-		g_openAvgDiffCache[stockId] = entry;
-		return entry.value;
+		if (maxAvgDiff < minAvgDiff) return minAvgDiff;
+		if (openAvgDiff < minAvgDiff) return minAvgDiff;
+		if (openAvgDiff > maxAvgDiff) return maxAvgDiff;
+		return openAvgDiff;
 	}
 }
 
-CStatusBarPanel::RelatedBarContext CStatusBarPanel::BuildRelatedBarContext(const std::wstring& stockId, int viewMode)
+RelatedBarContext CStatusBarPanel::BuildRelatedBarContext(const std::wstring& stockId, int viewMode)
 {
 	const int GAP = 2;
 	RelatedBarContext ctx;
@@ -169,45 +128,21 @@ CStatusBarPanel::RelatedBarContext CStatusBarPanel::BuildRelatedBarContext(const
 	if (auto mainData = g_data.GetStockData(stockId))
 		ctx.primaryName = mainData->info.GetStockListName();
 
-	std::vector<std::wstring> relatedCodes = g_data.GetRelatedStockCodes(stockId);
-	ctx.isRelatedMode = !relatedCodes.empty();
-	if (relatedCodes.empty())
+	auto relatedStocks = g_data.GetRelatedStocks(stockId);
+	if (!relatedStocks.empty())
 	{
-		relatedCodes = { L"sh000001", L"sz399986", L"rt_hkHSTECH" };
-	}
-	ctx.relatedCodes = std::move(relatedCodes);
-	const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
+		for (auto& stock : relatedStocks)
+		{
+			ctx.relatedCodes.emplace(stock.code, stock.ratio);
+		}
+		ctx.isRelatedMode = true;
+		ctx.showAvgDiff = true;
+		ComputeAvgDiffStats(ctx);
 
-	bool showAvgDiff = ctx.isRelatedMode && relatedCount >= 1;
-	double avgDiffPercent = 0.0;
-	double minAvgDiff = 0.0;
-	double maxAvgDiff = 0.0;
-	if (showAvgDiff)
-	{
-		auto avgData = g_data.GetAvgDiffData(stockId);
-		minAvgDiff = avgData.minVal;
-		maxAvgDiff = avgData.maxVal;
-		avgDiffPercent = avgData.currentVal;
-		if (minAvgDiff == 0.0 && maxAvgDiff == 0.0 && avgDiffPercent == 0.0)
-			showAvgDiff = false;
-	}
-	ctx.showAvgDiff = showAvgDiff;
-	ctx.minAvgDiff = minAvgDiff;
-	ctx.avgDiffPercent = avgDiffPercent;
-	ctx.maxAvgDiff = maxAvgDiff;
-
-	if (showAvgDiff)
-	{
-		// 开盘时的平均涨跌幅：各关联股票开盘涨跌幅的平均值（首日计算一次后走内存缓存）
-		ctx.openAvgDiff = GetOpenAvgDiff(stockId, ctx.relatedCodes, avgDiffPercent);
-	}
-
-	if (showAvgDiff)
-	{
-		ctx.minAvgValueStr = CCommon::prefixFormat(minAvgDiff);
-		ctx.avgValueStr = CCommon::prefixFormat(avgDiffPercent);
-		ctx.maxAvgValueStr = CCommon::prefixFormat(maxAvgDiff);
-
+		ctx.minAvgValueStr = CCommon::prefixFormat(ctx.minAvgDiff);
+		ctx.avgValueStr = CCommon::prefixFormat(ctx.avgDiffPercent);
+		ctx.maxAvgValueStr = CCommon::prefixFormat(ctx.maxAvgDiff);
+		ctx.openAvgValueStr = CCommon::prefixFormat(ctx.openAvgDiff);
 		RegResult trend = (viewMode < UI_VIEW_MIN5_KLINE)
 			? g_data.Get1MinAvgTrend(stockId)
 			: g_data.Get5MinAvgTrend(stockId);
@@ -234,10 +169,12 @@ void CStatusBarPanel::ComputeBarFont(CDC& memDC, int w, const RelatedBarContext&
 	const int GAP = 2;
 	const int minFont = 8;
 	const int maxFont = 14;
+	// 均幅区域一行要放下 最低/开盘/当前/最高 四个数字，字号缩到原来的 3/4 才能装下
+	const int avgFontSize = maxFont * 3 / 4;
 
 	if (ctx.showAvgDiff)
 	{
-		avgFont.CreateFont(-g_data.RDPI(maxFont), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+		avgFont.CreateFont(-g_data.RDPI(avgFontSize), 0, 0, 0, FW_NORMAL, 0, 0, 0,
 			DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
 			DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
 	}
@@ -256,7 +193,7 @@ void CStatusBarPanel::ComputeBarFont(CDC& memDC, int w, const RelatedBarContext&
 		if (ctx.showAvgDiff && !ctx.trendArrowStr.IsEmpty())
 		{
 			CFont tmpAvgFont;
-			tmpAvgFont.CreateFont(-g_data.RDPI(maxFont), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+			tmpAvgFont.CreateFont(-g_data.RDPI(avgFontSize), 0, 0, 0, FW_NORMAL, 0, 0, 0,
 				DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
 				DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, _T("微软雅黑"));
 			CFont* pOldTmpFont = memDC.SelectObject(&tmpAvgFont);
@@ -270,23 +207,25 @@ void CStatusBarPanel::ComputeBarFont(CDC& memDC, int w, const RelatedBarContext&
 
 		const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
 		struct StockText { CString nameStr; CString changeStr; bool valid; };
-		std::vector<StockText> stockTexts(relatedCount);
-		for (int i = 0; i < relatedCount; i++)
+		std::vector<StockText> stockTexts;
+		for (auto& relateStock : ctx.relatedCodes)
 		{
-			auto stockData = g_data.GetStockData(ctx.relatedCodes[i]);
+			StockText text;
+			auto stockData = g_data.GetStockData(relateStock.first);
 			if (stockData && stockData->info.is_ok)
 			{
 				const auto& info = stockData->info;
 				double diffPercent = info.GetChangePercent();
-				stockTexts[i].nameStr = info.GetStockListName() + _T(": ");
-				stockTexts[i].changeStr = CCommon::prefixFormat(diffPercent);
-				stockTexts[i].valid = true;
+				text.nameStr = info.GetStockListName() + _T(": ");
+				text.changeStr = CCommon::prefixFormat(diffPercent);
+				text.valid = true;
 			}
 			else
 			{
-				stockTexts[i].nameStr = CString(ctx.relatedCodes[i].c_str()) + _T(" --");
-				stockTexts[i].valid = false;
+				text.nameStr = CString(relateStock.first.c_str()) + _T(" --");
+				text.valid = false;
 			}
+			stockTexts.emplace_back(text);
 		}
 
 		int fontSize = maxFont;
@@ -338,14 +277,10 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 	const int GAP = 2;
 	std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
 
-	/*const int orderBookW = g_data.RDPI(168);
-	int arrowZoneW = 0;
-	if (ctx.showAvgDiff && !ctx.trendArrowStr.IsEmpty())
-		arrowZoneW = GAP + memDC.GetTextExtent(ctx.trendArrowStr).cx;*/
 	int availW = w - g_data.RDPI(180);
 
 	const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
-	const int COL_GAP = 6;   // 相邻关联股票背景之间的空隙(px)
+	const int COL_GAP = 9;   // 相邻关联股票背景之间的空隙(px)
 
 	// 关联股票背景列：按可用宽度均分铺满整个关联标题栏（右侧不留大片空白），列间固定空 3px
 	int bgColWidth = 0;
@@ -356,12 +291,14 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			bgColWidth = g_data.RDPI(20);
 	}
 
-	int upCount = 0, downCount = 0;   // 直接统计本帧绘制的箭头，保证与屏幕上的箭头数一致
-	for (int i = 0; i < relatedCount; i++)
+	int upCount = 0, downCount = 0, i = 0;   // 直接统计本帧绘制的箭头，保证与屏幕上的箭头数一致
+	for (auto& relateStock : ctx.relatedCodes)
 	{
-		auto stockData = g_data.GetStockData(ctx.relatedCodes[i]);
+		auto stockData = g_data.GetStockData(relateStock.first);
 		int colX = i * (bgColWidth + COL_GAP);
-		int textX = colX + GAP;
+		// K线图形（实体+上下影线）固定占列左侧 9px，文字排在其右侧，避免图形盖住文字
+		const int kLineZoneW = max(1, g_data.RDPI(9));
+		int textX = colX + kLineZoneW + GAP;
 
 		if (stockData && stockData->info.is_ok)
 		{
@@ -390,40 +327,18 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			const int halfH = singleBarHeight / 2;
 			const int axisY = topBarY + halfH;   // 0轴
 
-			RelatedDiffRange range = g_data.GetRelatedDiffRange(ctx.relatedCodes[i]);
-
 			// 开盘涨跌幅（与当前涨跌幅同口径），开盘价缺失时按 0 处理
-			double openPct = 0.0;
-			if (info.prevClosePrice > 0 && info.openPrice > 0)
-				openPct = (static_cast<double>(info.openPrice) - info.prevClosePrice) / info.prevClosePrice * 100.0;
+			double openPct = info.OpenPriceChange();
+			double highPct = info.HighPriceChange();
+			double lowPct = info.LowPriceChange();
 
 			// 文字颜色：深浅阈值(3/6)按当前涨跌幅与当日区间的差值分档（红用 当前-最低，绿用 最高-当前），
 			// 红/绿由当前涨跌幅正负决定（涨为红、跌为绿），与实体颜色（开收比较）无关
-			double depthUp = diffPercent - range.minVal;
-			double depthDown = range.maxVal - diffPercent;
-			if (depthUp < 0.0) depthUp = 0.0;
-			if (depthDown < 0.0) depthDown = 0.0;
-			bool darkBg = false;
-			COLORREF bgColor = COLOR_LIGHT_RED_BG;
-			if (diffPercent >= 0.0)
-			{
-				// 红：>=6 紫/深红，>=3 红，其余浅红
-				if (depthUp >= 6.0) { bgColor = COLOR_BG_PURPLE;   darkBg = true; }
-				else if (depthUp >= 3.0) { bgColor = COLOR_BG_DEEP_RED;        darkBg = true; }
-				else { bgColor = COLOR_BG_RED; }
-			}
-			else
-			{
-				// 绿：>=6 墨绿，>=3 绿，其余浅绿
-				if (depthDown >= 6.0) { bgColor = COLOR_BG_DEEP_GREEN; darkBg = true; }
-				else if (depthDown >= 3.0) { bgColor = COLOR_BG_DARK_GREEN;      darkBg = true; }
-				else { bgColor = COLOR_BG_GREEN; }
-			}
-
+			COLORREF bgColor = GetChangeColor(diffPercent);
 			// 实体：与K线一致，从开盘涨跌幅绘制到当前涨跌幅；10% 为满刻度（半高），超出按边界裁剪
 			// 实体高度 = 8px 基础高度 + 按 |当前涨跌幅-开盘涨跌幅| 换算的比例高度（如 +0.1% 为 8px + 比例高度）
 			constexpr double BAR_FULL_SCALE_PCT = 10.0;
-			const int minBodyH = max(1, g_data.RDPI(6));
+			const int minBodyH = max(1, g_data.RDPI(1));
 			const double pxPerPct = static_cast<double>(halfH) / BAR_FULL_SCALE_PCT;
 			auto valToY = [&](double v) -> int {
 				int y = axisY - static_cast<int>(v * pxPerPct + (v >= 0.0 ? 0.5 : -0.5));
@@ -451,60 +366,50 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			int deltaY = topBarY + halfH + (halfH - deltaH) / 2;
 
 			// 实体只用红绿两种颜色：当前涨跌幅 >= 开盘涨跌幅为红，反之为绿
-			COLORREF bodyColor = (diffPercent >= openPct) ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+			COLORREF bodyColor = GetChangeColor(diffPercent - openPct);
 
 			if (bgW > 0)
 			{
-				// 实体宽度固定 18px，水平居中于本列
-				const int bodyW = min(bgW, max(1, g_data.RDPI(18)));
-				const int bodyX = bgX + (bgW - bodyW) / 2;
+				// 实体宽度占满左侧 K 线区（8px），贴列左边缘绘制
+				const int bodyW = min(bgW, kLineZoneW);
+				const int bodyX = bgX;
 
 				// 实体（开盘涨跌幅 → 当前涨跌幅）
 				memDC.FillSolidRect(bodyX, bodyTop, bodyW, bodyH, bodyColor);
 
-				// 上下影线（3px宽，居中于本列）：高度按数值差比例换算，与实体基础高度无关
-				// 上影线长度=最高值-实体上端值，红色；下影线长度=实体下端值-最低值，绿色
-				if (range.maxVal > range.minVal)
+				// 上下影线（在 K 线区内居中）：上影线 = 当日最高价 → 实体上端（红），下影线 = 实体下端 → 当日最低价（绿）
+				// 两端都按数值映射到坐标，影线端点即真实价位，长度不再叠加实体基础高度
+				if (highPct > lowPct)
 				{
-					const int wickW = max(1, g_data.RDPI(3));
-					const int wickX = bgX + (bgW - wickW) / 2;
-					const double bodyTopVal = max(diffPercent, openPct);      // 实体上端对应的涨跌幅
-					const double bodyBottomVal = min(diffPercent, openPct);   // 实体下端对应的涨跌幅
-					const int upH = static_cast<int>(max(0.0, range.maxVal - bodyTopVal) * pxPerPct + 0.5);
-					const int loH = static_cast<int>(max(0.0, bodyBottomVal - range.minVal) * pxPerPct + 0.5);
+					const int wickW = min(bodyW, max(1, g_data.RDPI(1)));
+					const int wickX = bodyX + (bodyW - wickW) / 2;
 
-					// 上影线：从实体顶部向上绘制 upH 像素
-					int upTop = max(topBarY, bodyTop - upH);
-					if (bodyTop > upTop)
-						memDC.FillSolidRect(wickX, upTop, wickW, bodyTop - upTop, COLOR_RED_UP);
+					const int upY = valToY(highPct);
+					if (bodyTop > upY)
+						memDC.FillSolidRect(wickX, upY, wickW, bodyTop - upY, bodyColor);
 
-					// 下影线：从实体底部向下绘制 loH 像素
-					int loBottom = min(topBarY + singleBarHeight, bodyBottom + loH);
-					if (loBottom > bodyBottom)
-						memDC.FillSolidRect(wickX, bodyBottom, wickW, loBottom - bodyBottom, COLOR_GREEN_DOWN);
+					const int loY = valToY(lowPct);
+					if (loY > bodyBottom)
+						memDC.FillSolidRect(wickX, bodyBottom, wickW, loY - bodyBottom, bodyColor);
 				}
 			}
 
 			// 当前涨跌幅（0轴上方，3/6阈值文字色），趋势箭头跟在后面
 			memDC.SetTextColor(textColor);
 			memDC.TextOut(textX, textY, changeStr);
-			if (hasTrend)
-			{
-				memDC.SetTextColor(textColor);
-				memDC.TextOut(textX + changeW + GAP, textY, strTrend);
-			}
 
 			// 当前涨跌幅与开盘涨跌幅的差值（0轴下方，红涨绿跌）
-			memDC.SetTextColor(CCommon::GetProfitLossColor(diffPercent - openPct));
+			memDC.SetTextColor(bodyColor);
 			memDC.TextOut(textX, deltaY, deltaStr);
 		}
 		else
 		{
-			CString nameStr = CString(ctx.relatedCodes[i].c_str()) + _T(" --");
+			CString nameStr = CString(relateStock.first.c_str()) + _T(" --");
 			memDC.SetTextColor(COLOR_GRAY_PURPLE);
 			int nameTextY = topBarY + (singleBarHeight - memDC.GetTextExtent(nameStr).cy) / 2;
 			memDC.TextOut(textX, nameTextY, nameStr);
 		}
+		i++;
 	}
 
 	// 关联股票整体统计：↑xx yy↓，右对齐到均幅区域左侧（无均幅时贴窗口右侧）
@@ -550,33 +455,40 @@ void CStatusBarPanel::DrawAvgDiffArea(CDC& memDC, int w, int topBarY, int single
 	int avgAreaH = singleBarHeight;
 	int avgAreaY = topBarY;
 
-	// 数值 → 横向像素：当日最低/最高均幅映射到整个区域宽度
-	const double vRange = ctx.maxAvgDiff - ctx.minAvgDiff;
+	// 数值 → 横向像素：以区域中心为 0 轴，左右边缘各对应 ±2%，按真实数值定位（超出部分裁剪到边缘）
+	const double AVG_DIFF_LIMIT = 2.0;
 	auto valToX = [&](double v) -> int {
-		if (vRange <= 0.0) return avgAreaX;
-		double ratio = (v - ctx.minAvgDiff) / vRange;
+		double ratio = (v + AVG_DIFF_LIMIT) / (AVG_DIFF_LIMIT * 2.0);
 		ratio = max(0.0, min(1.0, ratio));
 		return avgAreaX + static_cast<int>(ratio * avgAreaWidth + 0.5);
 		};
 
-	const int xMin = avgAreaX;
-	const int xMax = avgAreaX + avgAreaWidth;
+	const int xMin = valToX(ctx.minAvgDiff);
+	const int xMax = valToX(ctx.maxAvgDiff);
 	const int xOpen = valToX(ctx.openAvgDiff);
 	const int xCur = valToX(ctx.avgDiffPercent);
 	const int bodyLeft = min(xOpen, xCur);
 	const int bodyRight = max(xOpen, xCur);
 	const int midY = avgAreaY + avgAreaH / 2;
 
-	// 实体：开盘时的平均涨跌幅 → 当前平均涨跌幅，红/绿由方向决定
-	COLORREF bodyColor = (ctx.avgDiffPercent >= ctx.openAvgDiff) ? RGB(255, 27, 27) : COLOR_GREEN_DOWN;
+	// 实体：开盘时的平均涨跌幅 → 当前平均涨跌幅，红/绿由方向决定；开盘与当前一致时退化为一条竖线
+	COLORREF bodyColor = GetChangeColor(ctx.avgDiffPercent - ctx.openAvgDiff);
 	if (bodyRight > bodyLeft)
+	{
 		memDC.FillSolidRect(bodyLeft, avgAreaY, bodyRight - bodyLeft, avgAreaH, bodyColor);
+	}
+	else
+	{
+		const int dojiWidth = max(1, g_data.RDPI(2));
+		const int dojiX = min(xCur, avgAreaX + avgAreaWidth - dojiWidth);
+		memDC.FillSolidRect(dojiX, avgAreaY, dojiWidth, avgAreaH, bodyColor);
+	}
 
-	// 影线（1像素水平线）：绿色下影=最低均幅→实体左端；红色上影=实体右端→最高均幅
+	// 影线（1像素水平线）：绿色下影=当日最低均幅→实体左端；红色上影=实体右端→当日最高均幅
 	if (bodyLeft > xMin)
-		memDC.FillSolidRect(xMin, midY, bodyLeft - xMin, 2, COLOR_GREEN_DOWN);
+		memDC.FillSolidRect(xMin, midY, bodyLeft - xMin, 2, bodyColor);
 	if (xMax > bodyRight)
-		memDC.FillSolidRect(bodyRight, midY, xMax - bodyRight, 2, RGB(255, 27, 27));
+		memDC.FillSolidRect(bodyRight, midY, xMax - bodyRight, 2, bodyColor);
 
 	// 均幅区域黑色边框（1像素，绘制在实体/影线之上）
 	CBrush borderBrush(COLOR_BLACK);
@@ -584,7 +496,7 @@ void CStatusBarPanel::DrawAvgDiffArea(CDC& memDC, int w, int topBarY, int single
 
 	CFont* pPrevFont = memDC.SelectObject(&avgFont);
 
-	int thirdWidth = avgAreaWidth / 3;
+	int avgItemWidth = avgAreaWidth / 4;
 
 	// 关联栏高度翻倍后，文字在均幅区域内垂直居中
 	int avgTextY = avgAreaY + (avgAreaH - memDC.GetTextExtent(ctx.avgValueStr).cy) / 2;
@@ -604,14 +516,32 @@ void CStatusBarPanel::DrawAvgDiffArea(CDC& memDC, int w, int topBarY, int single
 	}
 
 	// 均幅区域不再是整块红绿底色，数值文字改用黑色保证可读性
-	memDC.SetTextColor(RGB(0, 0, 0));
-	int minX = avgAreaX + (thirdWidth - memDC.GetTextExtent(ctx.minAvgValueStr).cx) / 2;
+	memDC.SetTextColor(ctx.minAvgDiff < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+	int minX = avgAreaX + (avgItemWidth - memDC.GetTextExtent(ctx.minAvgValueStr).cx) / 2;
 	memDC.TextOut(minX, avgTextY, ctx.minAvgValueStr);
+	if (ctx.avgDiffPercent >= ctx.openAvgDiff)
+	{
+		memDC.SetTextColor(ctx.openAvgDiff < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+		int openX = avgAreaX + avgItemWidth + (avgItemWidth - memDC.GetTextExtent(ctx.openAvgValueStr).cx) / 2;
+		memDC.TextOut(openX, avgTextY, ctx.openAvgValueStr);
 
-	int avgX = avgAreaX + thirdWidth + (thirdWidth - memDC.GetTextExtent(ctx.avgValueStr).cx) / 2;
-	memDC.TextOut(avgX, avgTextY, ctx.avgValueStr);
+		memDC.SetTextColor(ctx.avgDiffPercent < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+		int avgX = avgAreaX + avgItemWidth * 2 + (avgItemWidth - memDC.GetTextExtent(ctx.avgValueStr).cx) / 2;
+		memDC.TextOut(avgX, avgTextY, ctx.avgValueStr);
+	}
+	else
+	{
+		memDC.SetTextColor(ctx.avgDiffPercent < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+		int avgX = avgAreaX + avgItemWidth + (avgItemWidth - memDC.GetTextExtent(ctx.avgValueStr).cx) / 2;
+		memDC.TextOut(avgX, avgTextY, ctx.avgValueStr);
 
-	int maxX = avgAreaX + thirdWidth * 2 + (thirdWidth - memDC.GetTextExtent(ctx.maxAvgValueStr).cx) / 2;
+		memDC.SetTextColor(ctx.openAvgDiff < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+		int openX = avgAreaX + avgItemWidth * 2 + (avgItemWidth - memDC.GetTextExtent(ctx.openAvgValueStr).cx) / 2;
+		memDC.TextOut(openX, avgTextY, ctx.openAvgValueStr);
+	}
+
+	memDC.SetTextColor(ctx.maxAvgDiff < 0 ? COLOR_GREEN_DOWN : COLOR_RED_UP);
+	int maxX = avgAreaX + avgItemWidth * 3 + (avgItemWidth - memDC.GetTextExtent(ctx.maxAvgValueStr).cx) / 2;
 	memDC.TextOut(maxX, avgTextY, ctx.maxAvgValueStr);
 
 	memDC.SelectObject(pPrevFont);
@@ -625,9 +555,10 @@ void CStatusBarPanel::DrawDefaultModeColumns(CDC& memDC, int w, int topBarY, int
 
 	const int relatedCount = static_cast<int>(ctx.relatedCodes.size());
 	const int colWidth = w / max(relatedCount, 1);
-	for (int i = 0; i < relatedCount; i++)
+	int i = 0;
+	for (auto& relateStock : ctx.relatedCodes)
 	{
-		auto stockData = g_data.GetStockData(ctx.relatedCodes[i]);
+		auto stockData = g_data.GetStockData(relateStock.first);
 		int colX = i * colWidth;
 		int textX = colX + GAP;
 
@@ -656,11 +587,12 @@ void CStatusBarPanel::DrawDefaultModeColumns(CDC& memDC, int w, int topBarY, int
 		}
 		else
 		{
-			CString nameStr = CString(ctx.relatedCodes[i].c_str());
+			CString nameStr = CString(relateStock.first.c_str());
 			memDC.SetTextColor(COLOR_GRAY_PURPLE);
 			int textY = topBarY + (singleBarHeight - memDC.GetTextExtent(nameStr).cy) / 2;
 			memDC.TextOut(textX, textY, nameStr + _T(" --"));
 		}
+		i++;
 	}
 }
 
@@ -771,7 +703,7 @@ void CStatusBarPanel::CheckRelatedConsensusAlert(const RelatedBarContext& ctx)
 
 void CStatusBarPanel::CheckRelatedConsensusAlertForStock(const std::wstring& stockId)
 {
-	std::vector<std::wstring> codes = g_data.GetRelatedStockCodes(stockId);
+	auto codes = g_data.GetRelatedStocks(stockId);
 	if (codes.empty())
 		return;
 
@@ -780,8 +712,28 @@ void CStatusBarPanel::CheckRelatedConsensusAlertForStock(const std::wstring& sto
 	if (auto mainData = g_data.GetStockData(stockId))
 		ctx.primaryName = mainData->info.GetStockListName();
 	ctx.isRelatedMode = true;
-	ctx.relatedCodes = std::move(codes);
+	for (auto& item : codes)
+	{
+		ctx.relatedCodes.emplace(item.code, item.ratio);
+	}
 	CheckRelatedConsensusAlert(ctx);
+}
+
+void CStatusBarPanel::ComputeAvgDiffStats(RelatedBarContext& ctx)
+{
+	// 遍历所有配置了关联股票的股票，计算并更新均幅统计
+	for (const auto& relateStock : ctx.relatedCodes)
+	{
+		auto stockData = g_data.GetStockData(relateStock.first);
+		double curPct = stockData->info.CurrentPriceChange();
+		ctx.avgDiffPercent += curPct * relateStock.second;
+		double openPct = stockData->info.OpenPriceChange();
+		ctx.openAvgDiff += openPct * relateStock.second;
+		double lowPct = stockData->info.LowPriceChange();
+		ctx.minAvgDiff += lowPct * relateStock.second;
+		double highPct = stockData->info.HighPriceChange();
+		ctx.maxAvgDiff += highPct * relateStock.second;
+	}
 }
 
 void CStatusBarPanel::DrawRelatedStatusBar(CDC& memDC, int w, int topBarY, int singleBarHeight,

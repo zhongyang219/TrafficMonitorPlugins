@@ -915,24 +915,19 @@ void CFloatingWnd::DrawStatusBars(CDC& memDC, const PaintGeom& g)
 	bool isRelatedMode = !relatedCodes.empty();
 	if (isRelatedMode)
 	{
-		auto avgData = g_data.GetAvgDiffData(m_stock_id);
-		bool showAvgDiff = !(avgData.minVal == 0.0 && avgData.maxVal == 0.0 && avgData.currentVal == 0.0);
-		if (showAvgDiff)
+		int avgAreaWidth = g_data.RDPI(128);
+		int avgAreaX = g.w - avgAreaWidth - 2;
+		const int lineOffsets[] = { avgAreaWidth / 4, avgAreaWidth / 2, avgAreaWidth * 3 / 4 };
+		CPen pen(PS_SOLID, 1, RGB(180, 180, 180));
+		CPen* pOldPen = memDC.SelectObject(&pen);
+		for (int off : lineOffsets)
 		{
-			int avgAreaWidth = g_data.RDPI(128);
-			int avgAreaX = g.w - avgAreaWidth - 2;
-			const int lineOffsets[] = { avgAreaWidth / 4, avgAreaWidth / 2, avgAreaWidth * 3 / 4 };
-			CPen pen(PS_SOLID, 1, RGB(180, 180, 180));
-			CPen* pOldPen = memDC.SelectObject(&pen);
-			for (int off : lineOffsets)
-			{
-				int midX = avgAreaX + off;
-				memDC.MoveTo(midX, relatedBarY);
-				memDC.LineTo(midX, relatedBarY + g.singleBarHeight);   // 均幅区域保持原来单行高度
-			}
-			memDC.SelectObject(pOldPen);
-			pen.DeleteObject();
+			int midX = avgAreaX + off;
+			memDC.MoveTo(midX, relatedBarY);
+			memDC.LineTo(midX, relatedBarY + g.singleBarHeight);   // 均幅区域保持原来单行高度
 		}
+		memDC.SelectObject(pOldPen);
+		pen.DeleteObject();
 	}
 
 	// 底部系统状态栏

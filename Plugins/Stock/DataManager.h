@@ -129,28 +129,9 @@ public:
 	std::vector<std::wstring> GetRelatedStockCodes(const std::wstring& code);   // 仅返回关联股票代码
 	void SetRelatedStocks(const std::wstring& code, const std::vector<RelatedStockInfo>& related);
 
-	// 关联股票均幅统计（最低、最高、实时）
-	AvgDiffStats GetAvgDiffData(const std::wstring& code);
-	void UpdateAvgDiffStats(const std::wstring& code, double avgDiff);
-	void SetAvgDiffStats(const std::wstring& code, double minVal, double maxVal, double currentVal);
-	bool SaveAvgDiffStatsDb(const std::wstring& stockCode);
-
-	// 关联股票均值历史队列
-	void PushAvgDiffHistory(const std::wstring& code, double avgDiff);
-
-	// 每日开盘重置均幅记录（跨天时自动清零）
-	void CheckAndResetAvgDiffDaily();
-
-	// 更新所有关联股票的均幅统计（计算+采样+存库），在获取到最新行情数据后调用
-	void UpdateRelatedStocksAvgDiff();
-
 	// 均值线性回归趋势（基于历史队列）
 	RegResult Get1MinAvgTrend(const std::wstring& code);   // 1分钟（最近12个点）
 	RegResult Get5MinAvgTrend(const std::wstring& code);   // 5分钟（全部60个点）
-
-	// 关联股票单只股票的当日涨跌幅区间（最低/最高）
-	RelatedDiffRange GetRelatedDiffRange(const std::wstring& code);
-	void UpdateRelatedDiffRange(const std::wstring& code, double diffPercent);
 
 	// 关联股票方向统计快照（每个行情 tick 在 UpdateRelatedStocksAvgDiff 中刷新）
 	RelatedConsensusSnapshot GetRelatedConsensusSnapshot(const std::wstring& stockId);
@@ -205,9 +186,6 @@ private:
 	// 关联股票映射表: code -> related_stock_info（含占比）
 	std::map<std::wstring, std::vector<RelatedStockInfo>> m_stock_related;
 
-	// 关联股票均幅统计: code -> {min, max, current}
-	std::map<std::wstring, AvgDiffStats> m_avg_diff_stats;
-
 	// 关联股票均值历史队列: code -> deque<avg_diff>，每5秒采样一次，最多60个（5分钟）
 	std::map<std::wstring, std::deque<double>> m_avg_diff_history;
 
@@ -216,9 +194,6 @@ private:
 
 	// 每个股票的上次写库时间戳（每分钟保存一次，同样不能是函数级static，否则多股票互相干扰）
 	std::map<std::wstring, time_t> m_avg_diff_last_save_time;
-
-	// 关联股票单只股票的当日涨跌幅区间: related_code -> {min, max}
-	std::map<std::wstring, RelatedDiffRange> m_related_diff_range;
 
 	// 关联股票方向统计快照: primary_code -> {up, down, total}，每个行情 tick 刷新
 	std::map<std::wstring, RelatedConsensusSnapshot> m_related_consensus_cache;

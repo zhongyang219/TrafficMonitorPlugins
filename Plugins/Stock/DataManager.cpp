@@ -26,6 +26,13 @@ static std::string GetTodayDateString()
 	return GetLocalDateString(time(nullptr));
 }
 
+// 当日均幅统计的正式累计时段：集合竞价（9:15-9:30）行情源仍是昨收快照，
+// 此时采样会把 0 或昨日数据写进当日最低/最高，导致开盘后多出从 0 起算的影线
+static bool IsAvgDiffSampleSession()
+{
+	return CCommon::IsMarketSession() && !CCommon::IsCallAuctionSession();
+}
+
 // 将关联股票信息序列化为 "code,ratio"（ratio 保留4位小数，小数点统一用 '.'）
 static std::wstring RelatedStockToString(const RelatedStockInfo& info)
 {
@@ -199,29 +206,7 @@ void CDataManager::LoadConfig(const std::wstring& config_dir)
 	LoadKLineCache(STOCK::Period::MIN30);
 	LoadFundNavCache();
 
-	// 从数据库加载关联股票的均幅统计（只加载今天的记录）
-	for (const auto& item : m_stock_related)
-	{
-		auto stats = m_db_mgr.LoadAvgDiffStats(item.first);
-		if (stats.minVal != 0.0 || stats.maxVal != 0.0 || stats.currentVal != 0.0)
-			m_avg_diff_stats[item.first] = stats;
-	}
-
 	// 从数据库恢复每只关联股票当日的最低/最高涨跌幅（只加载今天的记录）
-	for (const auto& item : m_stock_related)
-	{
-		for (const auto& ri : item.second)
-		{
-			if (m_related_diff_range.find(ri.code) != m_related_diff_range.end())
-				continue;
-			auto range = m_db_mgr.LoadRelatedDiffRange(ri.code);
-			if (range.minVal != 0.0 || range.maxVal != 0.0)
-				m_related_diff_range[ri.code] = range;
-		}
-	}
-
-	// 初始化日均幅日期，确保跨天检测生效
-	CheckAndResetAvgDiffDaily();
 }
 
 // ===== 以下数据库 CRUD 方法转发至 CStockDbManager =====
@@ -756,8 +741,6 @@ int CDataManager::UpdateRealtimeFromQuotes(const std::vector<QuoteItem>& items)
 void CDataManager::ApplyRealtimeData(const std::vector<std::wstring>& codes, const std::string& resp)
 {
 	stockMarket.LoadRealtimeDataByJson(resp, codes);
-
-	UpdateRelatedStocksAvgDiff();
 }
 
 void CDataManager::ApplyInnerOuterData(const std::string& resp)
@@ -1158,74 +1141,11 @@ void CDataManager::SetRelatedStocks(const std::wstring& code, const std::vector<
 	if (related.empty())
 	{
 		m_stock_related.erase(code);
-		m_avg_diff_stats.erase(code);
 	}
 	else
 	{
 		m_stock_related[code] = related;
 	}
-}
-
-AvgDiffStats CDataManager::GetAvgDiffData(const std::wstring& code)
-{
-	auto it = m_avg_diff_stats.find(code);
-	if (it != m_avg_diff_stats.end())
-		return it->second;
-	return { 0.0, 0.0, 0.0 };
-}
-
-void CDataManager::UpdateAvgDiffStats(const std::wstring& code, double avgDiff)
-{
-	auto it = m_avg_diff_stats.find(code);
-	if (it != m_avg_diff_stats.end())
-	{
-		auto& data = it->second;
-		if (avgDiff < data.minVal)
-			data.minVal = avgDiff;
-		if (avgDiff > data.maxVal)
-			data.maxVal = avgDiff;
-		data.currentVal = avgDiff;
-	}
-	else
-	{
-		m_avg_diff_stats[code] = { avgDiff, avgDiff, avgDiff };
-	}
-}
-
-void CDataManager::SetAvgDiffStats(const std::wstring& code, double minVal, double maxVal, double currentVal)
-{
-	auto it = m_avg_diff_stats.find(code);
-	if (it != m_avg_diff_stats.end())
-	{
-		auto& data = it->second;
-		if (minVal < data.minVal)
-			data.minVal = minVal;
-		if (maxVal > data.maxVal)
-			data.maxVal = maxVal;
-		data.currentVal = currentVal;
-	}
-	else
-	{
-		m_avg_diff_stats[code] = { minVal, maxVal, currentVal };
-	}
-}
-
-bool CDataManager::SaveAvgDiffStatsDb(const std::wstring& stockCode)
-{
-	auto it = m_avg_diff_stats.find(stockCode);
-	if (it == m_avg_diff_stats.end())
-		return false;
-	return m_db_mgr.SaveAvgDiffStats(stockCode, it->second.minVal, it->second.maxVal, it->second.currentVal);
-}
-
-RelatedDiffRange CDataManager::GetRelatedDiffRange(const std::wstring& code)
-{
-	auto it = m_related_diff_range.find(code);
-	if (it == m_related_diff_range.end())
-		return { 0.0, 0.0 };   // 无数据：最低/最高默认都给0
-
-	// 直接返回当日真实的最低/最高涨跌幅（不再强制区间包含0）
-	return it->second;
 }
 
 RelatedConsensusSnapshot CDataManager::GetRelatedConsensusSnapshot(const std::wstring& stockId)
@@ -1235,201 +1155,6 @@ RelatedConsensusSnapshot CDataManager::GetRelatedConsensusSnapshot(const std::ws
 	if (it == m_related_consensus_cache.end())
 		return RelatedConsensusSnapshot{};
 	return it->second;
-}
-
-void CDataManager::UpdateRelatedDiffRange(const std::wstring& code, double diffPercent)
-{
-	auto it = m_related_diff_range.find(code);
-	if (it == m_related_diff_range.end())
-	{
-		// 内存中没有：先尝试恢复数据库中的今日区间，避免重启后从当前值重新起算
-		RelatedDiffRange saved = m_db_mgr.LoadRelatedDiffRange(code);
-		if (saved.minVal != 0.0 || saved.maxVal != 0.0)
-		{
-			it = m_related_diff_range.emplace(code, saved).first;
-		}
-		else
-		{
-			m_related_diff_range[code] = { diffPercent, diffPercent };
-			return;
-		}
-	}
-
-	if (diffPercent < it->second.minVal) it->second.minVal = diffPercent;
-	if (diffPercent > it->second.maxVal) it->second.maxVal = diffPercent;
-}
-
-void CDataManager::CheckAndResetAvgDiffDaily()
-{
-	// 获取今天日期字符串 YYYY-MM-DD
-	time_t now = time(nullptr);
-	struct tm t;
-	localtime_s(&t, &now);
-	char dateStr[16];
-	sprintf_s(dateStr, "%04d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-
-	if (m_avg_diff_last_date.empty())
-	{
-		m_avg_diff_last_date = dateStr;
-		// 首次启动时，如果已从数据库加载了今日的均幅数据，则不需要重置
-		// 只有跨天（日期变化）时才需要清零旧数据
-		if (m_avg_diff_stats.empty())
-			m_avg_diff_reset_pending = true;
-		return;
-	}
-
-	// 跨天时标记待重置，不立即清零
-	// 避免开盘前获取到昨日数据导致均幅记录被污染
-	if (m_avg_diff_last_date != dateStr)
-	{
-		m_avg_diff_last_date = dateStr;
-		m_avg_diff_reset_pending = true;
-	}
-
-	// 等到交易时段（获取到今日数据）才执行重置
-	if (m_avg_diff_reset_pending && CCommon::IsMarketSession())
-	{
-		m_avg_diff_stats.clear();
-		m_avg_diff_history.clear();
-		m_related_diff_range.clear();
-		m_avg_diff_reset_pending = false;
-	}
-}
-
-void CDataManager::UpdateRelatedStocksAvgDiff()
-{
-	// 每次行情更新都触发跨天检查，保证运行中跨天时在交易时段清空昨日数据
-	CheckAndResetAvgDiffDaily();
-
-	// 同步更新每只关联股票当日的最低/最高涨跌幅（用于状态栏背景绘制）
-	for (const auto& item : m_stock_related)
-	{
-		for (const auto& ri : item.second)
-		{
-			auto stockData = GetStockData(ri.code);
-			if (stockData && stockData->info.is_ok)
-				UpdateRelatedDiffRange(ri.code, stockData->info.GetChangePercent());
-		}
-	}
-
-	// 刷新关联股票方向统计快照，分双轨：
-	//   常规轨：12 秒方向（与状态栏箭头完全同口径，保证用户数得的箭头数与统计一致）
-	//   急涨轨：12 秒内单向累计变动 >= 0.15%，用于急涨/急跌告警
-	{
-		std::lock_guard<std::mutex> lock(m_related_consensus_mutex);
-		for (const auto& item : m_stock_related)
-		{
-			RelatedConsensusSnapshot snap;
-			snap.totalCount = static_cast<int>(item.second.size());
-			for (const auto& ri : item.second)
-			{
-				auto stockData = GetStockData(ri.code);
-				if (!stockData || !stockData->info.is_ok)
-					continue;
-
-				// 常规轨：与状态栏箭头同一个函数、同一个窗口
-				auto trend = stockData->CalTimeLineTrend();
-				if (trend.valid && trend.slope != 0.0)
-				{
-					if (trend.slope > 0.0) ++snap.upCount;
-					else                   ++snap.downCount;
-				}
-
-				// 急涨轨：12秒内累计变动达到 0.15%
-				double fastPct = 0.0;
-				if (stockData->GetRecentChangePct(6, fastPct))
-				{
-					if (fastPct >= 0.15) ++snap.fastUpCount;
-					else if (fastPct <= -0.15) ++snap.fastDownCount;
-				}
-			}
-			m_related_consensus_cache[item.first] = snap;
-		}
-	}
-
-	// 遍历所有配置了关联股票的股票，计算并更新均幅统计
-	for (const auto& item : m_stock_related)
-	{
-		const std::wstring& stockId = item.first;
-		const std::vector<RelatedStockInfo>& relatedInfo = item.second;
-
-		const int relatedCount = static_cast<int>(relatedInfo.size());
-		if (relatedCount < 1) continue;
-
-		double avgDiffPercent = 0.0;
-
-		if (relatedCount == 1)
-		{
-			// 只有关联1只股票时，直接用该股票的最低价/最高价/实时价计算涨跌幅
-			auto stockData = GetStockData(relatedInfo[0].code);
-			if (stockData && stockData->info.is_ok && stockData->info.prevClosePrice != 0)
-			{
-				double prevClose = stockData->info.prevClosePrice;
-				double lowPct = (stockData->info.lowPrice - prevClose) / prevClose * 100;
-				double highPct = (stockData->info.highPrice - prevClose) / prevClose * 100;
-				double curPct = stockData->info.GetChangePercent();
-				avgDiffPercent = curPct;
-
-				// 更新最低/最高/实时均幅（CheckAndResetAvgDiffDaily 保证开盘时清零旧数据）
-				SetAvgDiffStats(stockId, lowPct, highPct, avgDiffPercent);
-			}
-			else
-			{
-				continue;
-			}
-		}
-		else
-		{
-			// 多只关联股票时，计算平均涨幅
-			for (int i = 0; i < relatedCount; i++)
-			{
-				auto stockData = GetStockData(relatedInfo[i].code);
-				if (stockData && stockData->info.is_ok && stockData->info.prevClosePrice != 0)
-				{
-					double curPct = stockData->info.GetChangePercent();
-					avgDiffPercent += curPct * relatedInfo[i].ratio;
-				}
-			}
-
-			UpdateAvgDiffStats(stockId, avgDiffPercent);
-		}
-
-		// 每5秒采样一次均值到历史队列（最多60个，5分钟数据）
-		time_t sampleNow = time(nullptr);
-		time_t& lastSampleTime = m_avg_diff_last_sample_time[stockId];
-		if (sampleNow - lastSampleTime >= 5)
-		{
-			lastSampleTime = sampleNow;
-			PushAvgDiffHistory(stockId, avgDiffPercent);
-		}
-
-		// 每分钟保存最低/最高均幅到数据库（交易时段或全天模式；跨天污染由每日重置兜底）
-		// 注意：用按股票的时间戳，避免函数级static被多只股票共享导致只有第一只被写库
-		time_t now = time(nullptr);
-		time_t& lastSaveTime = m_avg_diff_last_save_time[stockId];
-		if (now - lastSaveTime >= 60 && CCommon::IsMarketSession())
-		{
-			lastSaveTime = now;
-			SaveAvgDiffStatsDb(stockId);
-		}
-	}
-
-	// 每分钟把每只关联股票的当日涨跌幅区间保存到数据库（仅交易时段）
-	time_t rangeSaveNow = time(nullptr);
-	if (rangeSaveNow - m_related_diff_last_save_time >= 60 && CCommon::IsMarketSession())
-	{
-		m_related_diff_last_save_time = rangeSaveNow;
-		for (const auto& kv : m_related_diff_range)
-			m_db_mgr.SaveRelatedDiffRange(kv.first, kv.second.minVal, kv.second.maxVal);
-	}
-}
-
-void CDataManager::PushAvgDiffHistory(const std::wstring& code, double avgDiff)
-{
-	auto& queue = m_avg_diff_history[code];
-	queue.push_back(avgDiff);
-	if (queue.size() > 60)
-		queue.pop_front();
 }
 
 RegResult CDataManager::Get1MinAvgTrend(const std::wstring& code)
