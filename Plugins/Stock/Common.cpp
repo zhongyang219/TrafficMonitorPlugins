@@ -187,12 +187,7 @@ std::string CCommon::removeStr(const std::string str, const std::string del)
 CString CCommon::FormatFloat(double value)
 {
 	CString str;
-	str.Format(_T("%.3f"), value);
-
-	if (str.Right(1) == _T("0"))
-	{
-		str = str.Left(str.GetLength() - 1);
-	}
+	str.Format(_T("%.2f"), value);
 
 	return str;
 }
@@ -201,6 +196,11 @@ CString CCommon::FormatETFPrice(double value)
 {
 	CString str;
 	str.Format(_T("%.3f"), value);
+
+	/*if (str.Right(1) == _T("0"))
+	{
+		str = str.Left(str.GetLength() - 1);
+	}*/
 
 	return str;
 }
@@ -327,7 +327,7 @@ CString CCommon::prefixFormat(double value, const CString& suffix)
 	CString str;
 	if (value >= 0)
 	{
-		str.Format(_T("%.2f"), value);
+		str.Format(_T("+%.2f"), value);
 	}
 	else
 	{

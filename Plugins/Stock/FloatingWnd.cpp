@@ -22,8 +22,8 @@
 
 // 颜色常量已移至 ChartColors.h，供各图表模块共享
 const int s_timeLineCount = 25;
-const int s_5minCount = 12;
-const int s_30minCount = 12;
+const int s_5minCount = 16;
+const int s_30minCount = 16;
 
 void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLeft, int chartTop, int chartWidth, int chartHeight,
 	STOCK::Price price, bool isHigh, COLORREF color)
@@ -97,9 +97,9 @@ struct SplitTimelineColumns
 static SplitTimelineColumns CalcSplitTimelineColumns(int chartWidth)
 {
 	SplitTimelineColumns cols;
-	cols.w[0] = chartWidth * 3 / 11;
+	cols.w[0] = chartWidth * 3 / 10;
 	cols.x[1] = cols.w[0];
-	cols.w[1] = chartWidth * 3 / 11;
+	cols.w[1] = chartWidth * 3 / 10;
 	cols.x[2] = cols.x[1] + cols.w[1];
 	cols.w[2] = chartWidth - cols.x[2];
 	return cols;
@@ -441,7 +441,7 @@ void CFloatingWnd::OnPaint()
 
 		if (m_viewMode == UI_VIEW_AUCTION)
 			DrawAuctionView(memDC, g, d);
-		else if (g.splitTimelineMode && !d.timelinePoint.empty())
+		else if (g.splitTimelineMode && (!d.timelinePoint.empty() || HasSplitKLineData()))
 			DrawSplitTimeline(memDC, g, d);
 		else if (!d.timelinePoint.empty())
 			DrawSingleColumnChart(memDC, g, d);
@@ -1911,6 +1911,18 @@ void CFloatingWnd::OnLButtonUp(UINT nFlags, CPoint point)
 		Invalidate();
 	}
 	CWnd::OnLButtonUp(nFlags, point);
+}
+
+// 分屏所用5分钟/30分钟K线是否已有数据（用于分时数据缺失时仍绘制这两列）
+bool CFloatingWnd::HasSplitKLineData()
+{
+	std::lock_guard<std::mutex> lock(Stock::Instance().m_stockDataMutex);
+	auto stockData = g_data.GetStockData(m_stock_id);
+	if (!stockData)
+		return false;
+	auto min5Obj = stockData->getMin5KLineData();
+	auto min30Obj = stockData->getMin30KLineData();
+	return (min5Obj && !min5Obj->data.empty()) || (min30Obj && !min30Obj->data.empty());
 }
 
 // 分屏联动：以源列最后一根可见K线的时间为锚点，让其余两列的最后一根与之对齐

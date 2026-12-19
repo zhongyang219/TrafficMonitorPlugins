@@ -130,6 +130,8 @@ private:
 
 	// 分屏联动：以源列最后一根可见K线的时间为锚点，对齐其余两列的滚动位置
 	void SyncSplitScrollByAnchor(int srcCol, const std::string& anchorText);
+	// 分屏所用5分钟/30分钟K线是否已有数据（分时数据缺失时仍可绘制这两列）
+	bool HasSplitKLineData();
 
 	// 分时界面分屏：绘制单列图表（走势图+成交量+MACD/指标），三列依次为30分钟/5分钟/分时
 	void DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realtimeData,

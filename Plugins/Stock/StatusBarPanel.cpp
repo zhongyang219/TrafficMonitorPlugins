@@ -38,7 +38,7 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 	// 513060 恒生医疗ETF / 520880 恒生科技ETF → rt_hkHSTECH(恒生科技指数)
 	CString relatedIndexTxt;
 	COLORREF relatedIndexColor = COLOR_GRAY_TEXT;
-	if (realtimeData.code == L"sh513060" || realtimeData.code == L"sh520880")
+	if (realtimeData.code == L"sh513060")
 	{
 		std::wstring idxCode = L"rt_hkHSHCI";
 		auto indexData = g_data.GetStockData(idxCode);
@@ -51,6 +51,22 @@ void CStatusBarPanel::DrawMainHeader(CDC& memDC, const STOCK::StockInfo& realtim
 			CString idxPrice = CCommon::FormatFloat(idx.currentPrice);
 			CString idxPctTxt = CCommon::prefixFormat(idxPct);
 			relatedIndexTxt.Format(_T("    HSHCI:%s %s%%"), idxPrice, idxPctTxt);
+			relatedIndexColor = idxColor;
+		}
+	}
+	else if (realtimeData.code == L"sh513770")
+	{
+		std::wstring idxCode = L"rt_hkHSTECH";
+		auto indexData = g_data.GetStockData(idxCode);
+		if (indexData && indexData->info.is_ok)
+		{
+			const auto& idx = indexData->info;
+			double idxDiff = idx.GetChangeAmount();
+			double idxPct = idx.GetChangePercent();
+			COLORREF idxColor = idxDiff >= 0 ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+			CString idxPrice = CCommon::FormatFloat(idx.currentPrice);
+			CString idxPctTxt = CCommon::prefixFormat(idxPct);
+			relatedIndexTxt.Format(_T("    HSTECH:%s %s%%"), idxPrice, idxPctTxt);
 			relatedIndexColor = idxColor;
 		}
 	}
@@ -139,10 +155,10 @@ RelatedBarContext CStatusBarPanel::BuildRelatedBarContext(const std::wstring& st
 		ctx.showAvgDiff = true;
 		ComputeAvgDiffStats(ctx);
 
-		ctx.minAvgValueStr = CCommon::prefixFormat(ctx.minAvgDiff);
-		ctx.avgValueStr = CCommon::prefixFormat(ctx.avgDiffPercent);
-		ctx.maxAvgValueStr = CCommon::prefixFormat(ctx.maxAvgDiff);
-		ctx.openAvgValueStr = CCommon::prefixFormat(ctx.openAvgDiff);
+		ctx.minAvgValueStr = CCommon::FormatFloat(ctx.minAvgDiff);
+		ctx.avgValueStr = CCommon::FormatFloat(ctx.avgDiffPercent);
+		ctx.maxAvgValueStr = CCommon::FormatFloat(ctx.maxAvgDiff);
+		ctx.openAvgValueStr = CCommon::FormatFloat(ctx.openAvgDiff);
 		RegResult trend = (viewMode < UI_VIEW_MIN5_KLINE)
 			? g_data.Get1MinAvgTrend(stockId)
 			: g_data.Get5MinAvgTrend(stockId);
@@ -217,7 +233,7 @@ void CStatusBarPanel::ComputeBarFont(CDC& memDC, int w, const RelatedBarContext&
 				const auto& info = stockData->info;
 				double diffPercent = info.GetChangePercent();
 				text.nameStr = info.GetStockListName() + _T(": ");
-				text.changeStr = CCommon::prefixFormat(diffPercent);
+				text.changeStr = CCommon::FormatFloat(diffPercent);
 				text.valid = true;
 			}
 			else
@@ -315,7 +331,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 				else                   ++downCount;
 			}
 
-			CString changeStr = CCommon::prefixFormat(diffPercent);
+			CString changeStr = CCommon::FormatFloat(diffPercent);
 			int changeW = memDC.GetTextExtent(changeStr).cx;
 			int trendW = hasTrend ? (memDC.GetTextExtent(strTrend).cx + GAP) : 0;
 			int textH = memDC.GetTextExtent(changeStr).cy;
@@ -361,7 +377,7 @@ void CStatusBarPanel::DrawRelatedModeColumns(CDC& memDC, int w, int topBarY, int
 			COLORREF textColor = bgColor;
 
 			// 0轴下方显示 当前涨跌幅与开盘涨跌幅的差值
-			CString deltaStr = CCommon::prefixFormat(diffPercent - openPct);
+			CString deltaStr = CCommon::FormatFloat(diffPercent - openPct);
 			int deltaH = memDC.GetTextExtent(deltaStr).cy;
 			int deltaY = topBarY + halfH + (halfH - deltaH) / 2;
 

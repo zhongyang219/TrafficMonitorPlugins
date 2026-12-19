@@ -22,7 +22,7 @@ struct TimeMarker {
 static void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLeft, int chartTop, int chartWidth, int chartHeight,
 	STOCK::Price price, bool isHigh, COLORREF color)
 {
-	CString label = CCommon::FormatFloat(price);
+	CString label = CCommon::FormatETFPrice(price);
 	CSize labelSize = memDC.GetTextExtent(label);
 	const int gap = g_data.RDPI(4);
 	const int arrowGap = g_data.RDPI(10);
@@ -37,13 +37,13 @@ static void DrawPricePointLabel(CDC& memDC, int pointX, int pointY, int chartLef
 	{
 		if (pointX < chartLeft + chartWidth / 2)
 		{
-			label.Format(_T("\u2190%s"), CCommon::FormatFloat(price));
+			label.Format(_T("\u2190%s"), CCommon::FormatETFPrice(price));
 			labelSize = memDC.GetTextExtent(label);
 			labelX = pointX + gap;
 		}
 		else
 		{
-			label.Format(_T("%s\u2192"), CCommon::FormatFloat(price));
+			label.Format(_T("%s\u2192"), CCommon::FormatETFPrice(price));
 			labelSize = memDC.GetTextExtent(label);
 			labelX = pointX - labelSize.cx - gap;
 		}
@@ -1763,6 +1763,7 @@ void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContex
 
 void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight, HoverState& hover)
 {
+	bool isETF = ctx.realtimeData.IsETF();
 	const auto& timelinePoint = *ctx.timelinePoint;
 	int titleH = g_data.RDPI(16);
 	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
@@ -1859,10 +1860,10 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
 				if (bollUp > 0 && bollDn > 0)
 				{
-					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 					if (bollMid > 0)
-						items.push_back({ _T("中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
-					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+						items.push_back({ _T("中:"), isETF ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
+					items.push_back({ _T("下:"), isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 					hasBoll = true;
 				}
 			}
@@ -1872,7 +1873,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly)
 				{
 					STOCK::Price curPrice = ctx.realtimeData.currentPrice;
-					items.push_back({ _T("现:"), CCommon::FormatFloat(curPrice), valueColor(curPrice) });
+					items.push_back({ _T("现:"), isETF ? CCommon::FormatETFPrice(curPrice) : CCommon::FormatFloat(curPrice), valueColor(curPrice) });
 					pushChangeRate(curPrice);
 				}
 				else
@@ -1882,7 +1883,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 						: (timelinePoint.empty() ? 0 : timelinePoint.back().averagePrice);
 					if (avgPrice <= 0)
 						avgPrice = isHovering ? hover.hoverMa1 : ctx.ma1;
-					items.push_back({ _T("均:"), CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
+					items.push_back({ _T("均:"), isETF ? CCommon::FormatETFPrice(avgPrice) : CCommon::FormatFloat(avgPrice), valueColor(avgPrice) });
 					pushChangeRate(avgPrice);
 				}
 			}
@@ -1896,10 +1897,10 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 				double bollDn = latestBollVal(ctx.indicatorModel->GetBollLower());
 				if (bollUp > 0)
-					items.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
 
 				if (bollDn > 0)
-					items.push_back({ _T("下:"), CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
+					items.push_back({ _T("下:"),isETF ? CCommon::FormatETFPrice(bollDn) : CCommon::FormatFloat(bollDn), COLOR_GREEN_DOWN });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);

@@ -364,8 +364,8 @@ namespace
 	// ===== DIF上行区间浅红背景（读模型缓存区间序列，渲染层不做计算）=====
 	// MVC：区间提取在 TechnicalIndicatorModel::UpdateAll 完成并缓存，
 	// 此处只把索引对换算成x坐标绘制背景（先画背景，柱/线后画不被覆盖）
-	// DIF在0轴上方时背景占满全高；DIF在0轴下方时只画零轴以下半段，
-	// 背景高度随DIF水下/水上分段变化
+	// 背景只画快线所在一侧的一半：DIF在0轴上方只画零轴以上半段，
+	// DIF在0轴下方只画零轴以下半段，随DIF水上/水下分段切换
 	void DrawMacdDIFUpBackground(CDC& memDC, const std::vector<MACDData>& macdData,
 		const TimelineDrawContext* modelData, const MacdGeom& geom,
 		int x, int y, int width, int height, int startIndex, int totalPts)
@@ -392,7 +392,7 @@ namespace
 			if (right <= left)
 				continue;
 			// 按槽位遍历可视交集，DIF同在水上/水下的连续槽位合并成一块矩形：
-			// 水上→全高 [y, y+height]；水下→下半区 [zeroY, y+height]
+			// 水上→上半区 [y, zeroY]；水下→下半区 [zeroY, y+height]
 			int segStart = from;
 			bool segAboveZero = (startIndex + from < static_cast<int>(macdData.size())
 				&& macdData[startIndex + from].valid && macdData[startIndex + from].dif >= 0);
@@ -410,7 +410,7 @@ namespace
 					if (segRight > segLeft)
 					{
 						if (segAboveZero)
-							memDC.FillRect(CRect(segLeft, y, segRight, y + height), &bgBrush);
+							memDC.FillRect(CRect(segLeft, y, segRight, zeroY), &bgBrush);
 						else
 							memDC.FillRect(CRect(segLeft, zeroY, segRight, y + height), &bgBrush);
 					}
