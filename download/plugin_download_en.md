@@ -319,3 +319,12 @@ A generic HTTP / JSON fetcher plugin for [TrafficMonitor](https://github.com/zho
 * Download url: https://github.com/bestK/TMFetchPlugin/releases/latest
 * Related url: [[分享\] TMFetchPlugin 通用 HTTP/JSON 数据抓取插件 · Issue #2318 · zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor/issues/2318)
 
+### Rapoo Mouse Battery (RapooBattery)
+
+A native x64 plugin for displaying the battery level of Rapoo VT Gen-2 / Gen-3 (nRF54L, e.g. VT3S V2 / VT3 / VT1 / VT2 / VT7 / VT9 series) wireless mice on the taskbar. Uses read-only passive HID listening without official drivers or waking sleeping mice, with configurable refresh interval, model detection, RSSI, and DPI info.
+
+![](https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery/raw/main/docs/taskbar.png)
+
+* Author: [zzy0302](https://github.com/zzy0302)
+* Homepage: [zzy0302/TrafficMonitor-Rapoo-Battery](https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery)
+* Download url: https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery/releases/latest

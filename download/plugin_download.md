@@ -331,3 +331,12 @@ A plugin for [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor) th
 * 下载链接：https://github.com/bestK/TMFetchPlugin/releases/latest
 * 相关链接：[[分享\] TMFetchPlugin 通用 HTTP/JSON 数据抓取插件 · Issue #2318 · zhongyang219/TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor/issues/2318)
 
+### 雷柏鼠标电量 (RapooBattery)
+
+用于在任务栏显示雷柏（Rapoo）VT 二代/三代（nRF54L 方案，如 VT3S V2 / VT3 / VT1 / VT2 / VT7 / VT9 系列）无线鼠标电量的 x64 插件。采用只读 HID 被动监听，免装官方驱动、不唤醒休眠鼠标，支持自定义刷新间隔、查看鼠标型号、信号强度与 DPI。
+
+![](https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery/raw/main/docs/taskbar.png)
+
+* 作者：[zzy0302](https://github.com/zzy0302)
+* 主页：[zzy0302/TrafficMonitor-Rapoo-Battery](https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery)
+* 下载链接：https://github.com/zzy0302/TrafficMonitor-Rapoo-Battery/releases/latest
