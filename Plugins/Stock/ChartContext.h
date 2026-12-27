@@ -59,6 +59,12 @@ struct TimelineDrawContext {
 	PriceTitleMode priceTitleMode{ PriceTitleMode::Default };
 	// X轴时间标签个数（分屏窄列时减少，避免标签挤在一起）
 	int xAxisLabelCount{ 7 };
+	// 分时三列（30分/5分/分时）中布林下轨最小值标记：该列下轨标题数值以墨绿色突出
+	bool bollLowerIsMin{ false };
+	// 分时三列（30分/5分/分时）中布林上轨最大值标记：该列上轨标题数值以暗红色突出
+	bool bollUpperIsMax{ false };
+	// 分时三列（30分/5分/分时）中布林中轨最小值标记：该列中轨标题数值以蓝色底白字突出
+	bool bollMidIsMin{ false };
 };
 
 // 取指标序列在可视区间内最后一个有效值（标题栏显示最新轨道值的统一口径）

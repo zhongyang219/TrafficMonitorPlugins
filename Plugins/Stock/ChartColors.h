@@ -45,6 +45,8 @@
 #define COLOR_BG_GREEN            RGB(0, 128, 0)    // <= -3~-6% 绿色背景
 #define COLOR_BG_DARK_GREEN       RGB(0, 30, 0)    // <= -6% 墨绿色背景
 #define COLOR_BG_DEEP_GREEN       RGB(0, 136, 153)    // <= -10% 墨绿色背景
+// 三列布林轨道对比高亮：上轨最大者用暗红，下轨最小者用墨绿
+#define COLOR_BG_DARK_RED         RGB(139, 0, 0)      // 暗红色（布林上轨最大值）
 
 // 标题栏字体自适应：按可用宽高按比例缩小当前字体，避免文字超出标题栏范围。
 // sampleText 为将要绘制的完整文本，用于测量所需宽高；success 返回是否已创建缩放字体。

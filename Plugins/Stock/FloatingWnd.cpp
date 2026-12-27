@@ -1113,13 +1113,97 @@ void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const Paint
 	initHover(mid5Hover, UI_VIEW_MIN5_KLINE, m_hoveredHalf == 1);
 	initHover(rightHover, UI_VIEW_TIMELINE, m_hoveredHalf == 2);
 
+	// 预先确保三列技术指标模型最新，并比较30分/5分/分时的布林下轨值：
+	// 最小值所在列的「下:」标题数值用墨绿色突出，其余保持绿色
+	auto ensureSplitModel = [](TechnicalIndicatorModel& model, bool& loaded, int& dataSize, UIViewMode& viewMode,
+		const std::vector<STOCK::TimelinePoint>& fullPoints,
+		const std::vector<STOCK::KLinePoint>& klineForModel, UIViewMode mode) {
+		const int total = static_cast<int>(fullPoints.size());
+		if (!loaded || total != dataSize || mode != viewMode || !model.IsValid())
+		{
+			model.UpdateAll(fullPoints, klineForModel, mode);
+			loaded = true;
+			dataSize = total;
+			viewMode = mode;
+		}
+		};
+	ensureSplitModel(m_min30SplitModel, m_min30SplitModelLoaded, m_min30SplitModelDataSize, m_min30SplitModelViewMode,
+		min30Points, min30KLine, UI_VIEW_MIN30_KLINE);
+	ensureSplitModel(m_min5SplitModel, m_min5SplitModelLoaded, m_min5SplitModelDataSize, m_min5SplitModelViewMode,
+		min5Points, min5KLine, UI_VIEW_MIN5_KLINE);
+	ensureSplitModel(m_indicatorModel, m_indicatorLoaded, m_lastIndicatorDataSize, m_lastIndicatorViewMode,
+		timelinePoint, klineData, UI_VIEW_TIMELINE);
+
+	auto splitLowerVal = [](const TechnicalIndicatorModel& model, int total, int start, int visible) -> double {
+		// total 必须传入该列完整序列长度，与 DrawTimelineColumn 内部的钳制口径保持一致，
+		// 否则 start 会被误钳为 0，取到序列开头的老数据而非可视区间最新值
+		visible = (std::max)(1, (std::min)(visible, total));
+		start = (std::max)(0, (std::min)(start, total - visible));
+		return GetLatestVisibleIndicatorValue(model.GetBollLower(), start, visible);
+		};
+	const int total30Points = static_cast<int>(min30Points.size());
+	const int total5Points = static_cast<int>(min5Points.size());
+	const double bollLower30 = splitLowerVal(m_min30SplitModel, total30Points, startIndex30, visible30);
+	const double bollLower5 = splitLowerVal(m_min5SplitModel, total5Points, startIndex5, visible5);
+	const double bollLowerTimeline = splitLowerVal(m_indicatorModel, splitTotalPoints, splitStartIndex, splitVisibleCount);
+	double minBollLower = 0.0;
+	const double lowerVals[3] = { bollLower30, bollLower5, bollLowerTimeline };
+	for (double v : lowerVals)
+	{
+		if (v > 0 && (minBollLower <= 0 || v < minBollLower))
+			minBollLower = v;
+	}
+	const bool lower30IsMin = (minBollLower > 0 && bollLower30 == minBollLower);
+	const bool lower5IsMin = (minBollLower > 0 && bollLower5 == minBollLower);
+	const bool lowerTimelineIsMin = (minBollLower > 0 && bollLowerTimeline == minBollLower);
+
+	// 同样比较三列布林上轨：最大者所在列的上轨标题数值用暗红色突出
+	auto splitUpperVal = [](const TechnicalIndicatorModel& model, int total, int start, int visible) -> double {
+		visible = (std::max)(1, (std::min)(visible, total));
+		start = (std::max)(0, (std::min)(start, total - visible));
+		return GetLatestVisibleIndicatorValue(model.GetBollUpper(), start, visible);
+		};
+	const double bollUpper30 = splitUpperVal(m_min30SplitModel, total30Points, startIndex30, visible30);
+	const double bollUpper5 = splitUpperVal(m_min5SplitModel, total5Points, startIndex5, visible5);
+	const double bollUpperTimeline = splitUpperVal(m_indicatorModel, splitTotalPoints, splitStartIndex, splitVisibleCount);
+	double maxBollUpper = 0.0;
+	const double upperVals[3] = { bollUpper30, bollUpper5, bollUpperTimeline };
+	for (double v : upperVals)
+	{
+		if (v > 0 && (maxBollUpper <= 0 || v > maxBollUpper))
+			maxBollUpper = v;
+	}
+	const bool upper30IsMax = (maxBollUpper > 0 && bollUpper30 == maxBollUpper);
+	const bool upper5IsMax = (maxBollUpper > 0 && bollUpper5 == maxBollUpper);
+	const bool upperTimelineIsMax = (maxBollUpper > 0 && bollUpperTimeline == maxBollUpper);
+
+	// 同样比较三列布林中轨：最小者所在列的中轨标题数值用蓝色底 + 白字突出（中轨曲线颜色不变）
+	auto splitMidVal = [](const TechnicalIndicatorModel& model, int total, int start, int visible) -> double {
+		visible = (std::max)(1, (std::min)(visible, total));
+		start = (std::max)(0, (std::min)(start, total - visible));
+		return GetLatestVisibleIndicatorValue(model.GetBollMid(), start, visible);
+	};
+	const double bollMid30 = splitMidVal(m_min30SplitModel, total30Points, startIndex30, visible30);
+	const double bollMid5 = splitMidVal(m_min5SplitModel, total5Points, startIndex5, visible5);
+	const double bollMidTimeline = splitMidVal(m_indicatorModel, splitTotalPoints, splitStartIndex, splitVisibleCount);
+	double minBollMid = 0.0;
+	const double midVals[3] = { bollMid30, bollMid5, bollMidTimeline };
+	for (double v : midVals)
+	{
+		if (v > 0 && (minBollMid <= 0 || v < minBollMid))
+			minBollMid = v;
+	}
+	const bool mid30IsMin = (minBollMid > 0 && bollMid30 == minBollMid);
+	const bool mid5IsMin = (minBollMid > 0 && bollMid5 == minBollMid);
+	const bool midTimelineIsMin = (minBollMid > 0 && bollMidTimeline == minBollMid);
+
 	if (visible30 > 0)
 	{
 		DrawTimelineColumn(memDC, realtimeData, min30Points, &min30KLine,
 			m_min30SplitModel, m_min30SplitModelLoaded, m_min30SplitModelDataSize, m_min30SplitModelViewMode,
 			UI_VIEW_MIN30_KLINE, cols.x[0], cols.w[0], yAxisWidth, startIndex30, visible30,
 			left30Hover, headerHeight, relatedBarHeight, xAxisLabelHeight, indexBarHeight, h,
-			PriceTitleMode::CurrentOnly);
+			PriceTitleMode::CurrentOnly, lower30IsMin, upper30IsMax, mid30IsMin);
 	}
 
 	if (visible5 > 0)
@@ -1128,14 +1212,14 @@ void CFloatingWnd::DrawSplitTimeline(CDC& memDC, const PaintGeom& g, const Paint
 			m_min5SplitModel, m_min5SplitModelLoaded, m_min5SplitModelDataSize, m_min5SplitModelViewMode,
 			UI_VIEW_MIN5_KLINE, cols.x[1], cols.w[1], yAxisWidth, startIndex5, visible5,
 			mid5Hover, headerHeight, relatedBarHeight, xAxisLabelHeight, indexBarHeight, h,
-			PriceTitleMode::AverageOnly);
+			PriceTitleMode::AverageOnly, lower5IsMin, upper5IsMax, mid5IsMin);
 	}
 
 	DrawTimelineColumn(memDC, realtimeData, timelinePoint, &klineData,
 		m_indicatorModel, m_indicatorLoaded, m_lastIndicatorDataSize, m_lastIndicatorViewMode,
 		UI_VIEW_TIMELINE, cols.x[2], cols.w[2], yAxisWidth, splitStartIndex, splitVisibleCount,
 		rightHover, headerHeight, relatedBarHeight, xAxisLabelHeight, indexBarHeight, h,
-		PriceTitleMode::IopvPremium);
+		PriceTitleMode::IopvPremium, lowerTimelineIsMin, upperTimelineIsMax, midTimelineIsMin);
 
 	// 信号颜色跟随当前悬停列，未悬停时以分时列为准
 	const CTimelineChart::HoverState& signalHover =
@@ -1179,7 +1263,7 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	int startIndex, int visibleCount,
 	CTimelineChart::HoverState& hover,
 	int headerHeight, int relatedBarHeight, int xAxisLabelHeight, int indexBarHeight,
-	int windowHeight, PriceTitleMode titleMode)
+	int windowHeight, PriceTitleMode titleMode, bool bollLowerIsMin, bool bollUpperIsMax, bool bollMidIsMin)
 {
 	const int totalPoints = static_cast<int>(fullPoints.size());
 	if (totalPoints <= 0)
@@ -1252,6 +1336,9 @@ void CFloatingWnd::DrawTimelineColumn(CDC& memDC, const STOCK::StockInfo& realti
 	ctx.klineData = klineData;
 	ctx.overlayKDJInMacd = m_overlayKDJInMacd;
 	ctx.priceTitleMode = titleMode;
+	ctx.bollLowerIsMin = bollLowerIsMin;
+	ctx.bollUpperIsMax = bollUpperIsMax;
+	ctx.bollMidIsMin = bollMidIsMin;
 
 	// 技术指标模型缓存：序列长度/视图模式变化时才重算
 	{

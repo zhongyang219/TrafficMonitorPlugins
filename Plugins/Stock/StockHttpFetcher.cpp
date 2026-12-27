@@ -445,6 +445,9 @@ bool CStockHttpFetcher::FetchTransactionsFromSina(const std::wstring& stock_id, 
 
 	for (int page = startPage; page < startPage + maxPages; ++page)
 	{
+		if (CNetFetch::IsAbort())
+			break;
+
 		std::wstring url{ L"https://vip.stock.finance.sina.com.cn/quotes_service/view/vMS_tradedetail.php?symbol=" };
 		url += stock_id;
 		url += L"&date=" + CCommon::StrToUnicode(tradeDate.c_str());
@@ -454,8 +457,11 @@ bool CStockHttpFetcher::FetchTransactionsFromSina(const std::wstring& stock_id, 
 		std::string response;
 		if (!CCommon::GetURL(url, response, false, WEB_USERAGENT, strHeaders, strHeaders.GetLength()))
 		{
-			std::string logText = "新浪分笔请求失败: " + CCommon::UnicodeToStr(url.c_str(), true);
-			CCommon::WriteLog(logText.c_str());
+			if (!CNetFetch::IsAbort())
+			{
+				std::string logText = "新浪分笔请求失败: " + CCommon::UnicodeToStr(url.c_str(), true);
+				CCommon::WriteLog(logText.c_str());
+			}
 			break;
 		}
 

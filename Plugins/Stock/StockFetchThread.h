@@ -12,8 +12,8 @@
 // 股票数据获取专用工作线程
 // 将所有网络数据获取与 UI 交互彻底分离：
 //  - 持有两个长期运行的后台线程，避免每次请求都创建/销毁线程
-//  - 实时行情线程：自主定时获取所有股票价格+五档（盘中2秒，午休60秒），并定时抓取关注股票的逐笔成交
-//  - 图表线程：处理即时任务/后台任务/图表定时获取（分时/K线/IOPV）
+//  - 实时行情线程：自主定时获取所有股票价格+五档（盘中2秒，午休60秒）
+//  - 图表线程：处理即时任务/后台任务/图表定时获取（分时/K线/IOPV），并每5秒抓取关注股票的逐笔成交
 //  - 两个线程独立运行，互不阻塞
 //  - 切换股票时调用 SetFocusStockId，图表线程自动重置计时器并立即获取新股数据
 class CStockFetchThread
@@ -73,12 +73,13 @@ private:
 	CStockFetchThread(const CStockFetchThread&) = delete;
 	CStockFetchThread& operator=(const CStockFetchThread&) = delete;
 
-	static UINT ThreadProc(LPVOID pParam);
-	void Run();
+	//K线数据独立线程
+	static UINT KLineDataThreadProc(LPVOID pParam);
+	void GetKLineData();
 
-	// 实时行情独立线程
+	// 实时行情+成交明细独立线程
 	static UINT RealtimeThreadProc(LPVOID pParam);
-	void RunRealtime();
+	void GetRealtimeData();
 
 	// 各图表数据类型的获取间隔（秒）
 	static time_t GetChartInterval(int type);
@@ -96,6 +97,10 @@ private:
 	static const time_t REALTIME_INTERVAL_TRADING = 2;	// 盘中实时行情间隔（秒）
 	static const time_t REALTIME_INTERVAL_LUNCH = 60;	// 午休期间间隔（秒）
 
+// 逐笔成交定时获取（图表线程）：启动时全量一次，之后每 TICK_INTERVAL 秒增量一次
+time_t m_tick_last_fetch = 0;	// 上次抓取逐笔成交的时间
+static const time_t TICK_INTERVAL = 5;	// 逐笔成交抓取间隔（秒）
+
 	// 逐笔成交抓取状态（按股票代码保存，用于计算增量范围）
 	struct TickFetchState
 	{
@@ -108,6 +113,14 @@ private:
 	};
 	std::map<std::wstring, TickFetchState> m_tick_states;
 
+	// 线程已执行完本 DLL 内代码的标记（供 Stop() 无死锁等待）
+	std::atomic<bool> m_chart_exited{ false };
+	std::atomic<bool> m_realtime_exited{ false };
+	// 在 Start() 时缓存日志路径，供退出异常时写日志，避免 g_data 已析构
+	std::wstring m_log_path;
+
+	// 串行化 Start/Stop，避免并发调用时句柄与对象状态竞争
+	std::mutex m_stop_mutex;
 	mutable std::mutex m_mutex;
 	std::condition_variable m_cv;
 	std::atomic<bool> m_started{ false };
@@ -128,10 +141,8 @@ private:
 	// 当前关注的股票ID（图表数据获取目标）
 	std::wstring m_focus_stock_id;
 
-	HANDLE m_thread_handle{ nullptr };
-	class CWinThread* m_pThread{ nullptr };
-
-	// 实时行情线程
-	HANDLE m_realtime_thread_handle{ nullptr };
-	class CWinThread* m_realtime_pThread{ nullptr };
+	// 两个 CWinThread 对象由 MFC 以 m_bAutoDelete=TRUE 自行管理：
+	// Stop() 运行在 DLL_PROCESS_DETACH（加载器锁内），不能等待句柄、delete 对象或 CloseHandle，
+	// 否则与工作线程退出时的 DLL_THREAD_DETACH / MFC 线程清理形成死锁。
+	// 退出是否完成一律通过 m_chart_exited / m_realtime_exited 判断。
 };

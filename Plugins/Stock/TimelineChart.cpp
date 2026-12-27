@@ -504,9 +504,11 @@ void CTimelineChart::DrawBollBands(CDC& memDC, const TimelineDrawContext& ctx,
 		if (lowerBlink && !m_bollBlinkOn) drawLower = false;
 	}
 
-	if (drawUpper) drawBandLine(upperBand, COLOR_RED_UP);
+	// 分时三列中布林上轨最高者的上轨曲线用暗红色突出，下轨最低者用墨绿色突出
+	if (drawUpper) drawBandLine(upperBand, ctx.bollUpperIsMax ? COLOR_BG_DARK_RED : COLOR_RED_UP);
 	drawBandLine(middleBand, RGB(0, 0, 230));
-	if (drawLower) drawBandLine(lowerBand, COLOR_GREEN_DOWN);
+	// 分时三列中布林下轨最低者的下轨曲线用墨绿色突出
+	if (drawLower) drawBandLine(lowerBand, ctx.bollLowerIsMin ? COLOR_BG_DARK_GREEN : COLOR_GREEN_DOWN);
 }
 
 void CTimelineChart::DrawTimelinePriceCurve(CDC& memDC, const TimelineDrawContext& ctx, const HoverState& hover)
@@ -1356,7 +1358,7 @@ void CTimelineChart::DrawMin5KLinePriceChart(CDC& memDC, const TimelineDrawConte
 	// 否则分屏列（24根）与单独5/30分钟界面（48/60根）会因累计起点不同而画出不同的均价线。
 	// 以每根K线的 成交量*收盘价 近似成交额，累计成交额/累计成交量得到均价。
 	{
-		CPen avgLinePen(PS_SOLID, 1, RGB(153, 120, 1));
+		CPen avgLinePen(PS_SOLID, 2, RGB(153, 120, 1));
 		CPen* pOldAvgPen = memDC.SelectObject(&avgLinePen);
 
 		auto getDay = [](const STOCK::KLinePoint& kp) -> std::string {
@@ -1826,12 +1828,57 @@ void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContex
 	}
 }
 
+// 标题栏左侧布林中轨项（黑标签 + 蓝色数值）
+// highlight 为 true 时以蓝色底 + 白字突出（用于三列布林中轨最小值）
+// 返回绘制结束后的 x 坐标
+static int DrawBollMidTitleItem(CDC& memDC, int x, int centerY,
+	const CString& label, const CString& valText, bool highlight)
+{
+	if (valText.IsEmpty())
+		return x;
+
+	CSize ls = memDC.GetTextExtent(label);
+	CSize vs = memDC.GetTextExtent(valText);
+	const int padX = g_data.RDPI(2);
+	const int padY = g_data.RDPI(1);
+	if (highlight)
+	{
+		// 高亮：蓝色底 + 白色文字（无边框）
+		const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
+		const int boxH = textH + padY * 2;
+		CRect box(x - padX, centerY - boxH / 2, x + ls.cx + vs.cx + padX, centerY + boxH / 2);
+		memDC.FillSolidRect(box, RGB(0, 0, 230));
+		memDC.SetTextColor(COLOR_WHITE);
+		memDC.TextOut(x, centerY - ls.cy / 2, label);
+		x += ls.cx;
+		memDC.TextOut(x, centerY - vs.cy / 2, valText);
+		return x + vs.cx + padX;
+	}
+
+	memDC.SetTextColor(COLOR_BLACK);
+	memDC.TextOut(x, centerY - ls.cy / 2, label);
+	x += ls.cx;
+	memDC.SetTextColor(RGB(0, 0, 230));
+	memDC.TextOut(x, centerY - vs.cy / 2, valText);
+	return x + vs.cx;
+}
+
 void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int areaHeight, HoverState& hover)
 {
 	bool isETF = ctx.realtimeData.IsETF();
 	const auto& timelinePoint = *ctx.timelinePoint;
 	int titleH = g_data.RDPI(16);
 	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
+
+	// 布林中轨数值（标题栏左侧显示；ETF与日K线用三位小数）
+	const bool bollThreeDecimals = isETF || hover.viewMode == UI_VIEW_DAY_KLINE;
+	CString bollMidText;
+	if (ctx.indicatorModel)
+	{
+		double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
+		if (bollMid > 0)
+			bollMidText = bollThreeDecimals ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid);
+	}
 
 	CRect priceTitleRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	memDC.FillSolidRect(priceTitleRect, COLOR_LIGHT_BLUE);
@@ -1845,7 +1892,12 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		if (!hover.timelinePriceTitleTip.IsEmpty())
 			sampleText = hover.timelinePriceTitleTip;
 		else
+		{
+			// 左侧中轨 + 右侧上轨，测宽时一并计入，避免窄列下文字被裁剪
 			sampleText = _T("上:9999.99");
+			if (!bollMidText.IsEmpty())
+				sampleText = CString(_T("中:")) + bollMidText + _T(" ") + sampleText;
+		}
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
 			TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
 			memDC.SelectObject(&titleFitFont);
@@ -1865,6 +1917,11 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CString label;
 			CString value;
 			COLORREF valueColor;
+			bool highlight{ false };   // 高亮：红色底 + 白字（用于突出三列布林上轨最大值）
+			TitleItem() = default;
+			TitleItem(const CString& l, const CString& v, COLORREF c, bool h = false)
+				: label(l), value(v), valueColor(c), highlight(h) {
+			}
 		};
 		std::vector<TitleItem> items;
 
@@ -1902,7 +1959,9 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
 				if (bollUp > 0)
 				{
-					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+					// 三列中上轨最大者用红色底 + 白字突出
+					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp),
+						COLOR_RED_UP, ctx.bollUpperIsMax });
 					hasBoll = true;
 				}
 			}
@@ -1934,7 +1993,11 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			{
 				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
 				if (bollUp > 0)
-					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp), COLOR_RED_UP });
+				{
+					// 三列中上轨最大者用红色底 + 白字突出
+					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp),
+						COLOR_RED_UP, ctx.bollUpperIsMax });
+				}
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -1947,12 +2010,19 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			// 净值已移至右侧盘口标题栏显示
 		}
 
+		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
+		DrawBollMidTitleItem(memDC, g_data.RDPI(4), areaTop + titleH / 2, _T("中:"), bollMidText, ctx.bollMidIsMin);
+
 		// 右对齐绘制
 		const int gap = g_data.RDPI(4);
+		const int hlPadX = g_data.RDPI(2);
+		const int hlPadY = g_data.RDPI(1);
 		int totalWidth = 0;
 		for (size_t i = 0; i < items.size(); i++)
 		{
 			totalWidth += memDC.GetTextExtent(items[i].label).cx + memDC.GetTextExtent(items[i].value).cx;
+			if (items[i].highlight)
+				totalWidth += hlPadX * 2;
 			if (i + 1 < items.size())
 				totalWidth += gap;
 		}
@@ -1960,12 +2030,21 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		int centerY = areaTop + titleH / 2;
 		for (const auto& item : items)
 		{
-			memDC.SetTextColor(COLOR_BLACK);
 			CSize ls = memDC.GetTextExtent(item.label);
+			CSize vs = memDC.GetTextExtent(item.value);
+			if (item.highlight)
+			{
+				// 高亮：红色底 + 白色文字（无边框）
+				const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
+				const int boxH = textH + hlPadY * 2;
+				CRect box(xPos - hlPadX, centerY - boxH / 2,
+					xPos + ls.cx + vs.cx + hlPadX, centerY + boxH / 2);
+				memDC.FillSolidRect(box, COLOR_RED_UP);
+			}
+			memDC.SetTextColor(item.highlight ? COLOR_WHITE : COLOR_BLACK);
 			memDC.TextOut(xPos, centerY - ls.cy / 2, item.label);
 			xPos += ls.cx;
-			memDC.SetTextColor(item.valueColor);
-			CSize vs = memDC.GetTextExtent(item.value);
+			memDC.SetTextColor(item.highlight ? COLOR_WHITE : item.valueColor);
 			memDC.TextOut(xPos, centerY - vs.cy / 2, item.value);
 			xPos += vs.cx + gap;
 		}
@@ -2008,16 +2087,17 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			drawKLineLabel(_T("开:"), kp.open, COLOR_BLACK, (kp.open >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 			drawKLineLabel(_T("收:"), kp.close, COLOR_BLACK, (kp.close >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 
-			// 右侧：布林带实时上/中轨（红/蓝），下轨移至下方成交量图标题栏
+			// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
+			DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
+
+			// 右侧：布林带实时上轨（红），中轨移至左侧标题栏，下轨移至下方成交量图标题栏
 			if (ctx.indicatorModel)
 			{
 				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-				double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 
 				struct BollTitleItem { CString label; CString value; COLORREF color; };
 				std::vector<BollTitleItem> bollItems;
 				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatETFPrice(bollUp), COLOR_RED_UP });
-				if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatETFPrice(bollMid), RGB(0, 0, 230) });
 
 				const int gap = g_data.RDPI(4);
 				int totalWidth = 0;
@@ -2076,15 +2156,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
 
-		// 布林带实时上/中轨（红/蓝），置于右侧 溢/净（或均）数值的左侧；下轨移至下方成交量图标题栏
+		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
+		DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
+
+		// 布林带实时上轨（红），置于右侧 溢/净（或均）数值的左侧；中轨移至左侧标题栏，下轨移至下方成交量图标题栏
 		struct BollTitleItem { CString label; CString value; COLORREF color; };
 		std::vector<BollTitleItem> bollItems;
 		if (ctx.indicatorModel)
 		{
 			double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-			double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
 			if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-			if (bollMid > 0) bollItems.push_back({ _T(" 中:"), CCommon::FormatFloat(bollMid), RGB(0, 0, 230) });
 		}
 		const int titleGap = g_data.RDPI(4);
 		int bollWidth = 0;
@@ -2200,6 +2281,9 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
+
+		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
+		DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
 
 		// 右侧：ETF显示净:xx 溢:+/-xx%，股票显示均:xx
 		if (ctx.realtimeData.IsETF())

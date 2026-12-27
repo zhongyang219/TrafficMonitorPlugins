@@ -142,7 +142,8 @@ private:
 		int startIndex, int visibleCount,
 		CTimelineChart::HoverState& hover,
 		int headerHeight, int relatedBarHeight, int xAxisLabelHeight, int indexBarHeight,
-		int windowHeight, PriceTitleMode titleMode = PriceTitleMode::Default);
+		int windowHeight, PriceTitleMode titleMode = PriceTitleMode::Default,
+		bool bollLowerIsMin = false, bool bollUpperIsMax = false, bool bollMidIsMin = false);
 
 	// MACDData/MACDCrossSignal/KDJData/WRData/RSIData 类型别名已移至各模块类
 	// 走势图绘制已移至CTimelineChart

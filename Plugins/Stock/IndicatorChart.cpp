@@ -546,9 +546,12 @@ namespace
 	}
 
 	// ===== 叠加KDJ的J线（紫色）：点击KDJ按钮后开启（ctx.overlayKDJInMacd）=====
-	// J值范围(通常-10~110)与DIF量级无关，独立线性映射到图表全高：
-	// 与KDJ副图保持同一量程口径——至少覆盖0~100，仅当J超出该区间时才扩展，
-	// 避免分屏窄列（可视根数少）按局部极值把普通峰值拉伸到上边界、与单独界面显示不一致
+	// J值范围(通常-10~110)与DIF量级无关，独立线性映射到图表全高。
+	// 量程固定为 [-30, 130]：分屏三列（30分/5分/分时）以及单独视图都用同一量程，
+	// J=0 / J=100 参考线的纵坐标在各图中完全一致，不会因各列可视区间J极值不同而上下漂移
+	constexpr double J_OVERLAY_MIN = -30.0;
+	constexpr double J_OVERLAY_MAX = 130.0;
+
 	void DrawMacdKDJOverlay(CDC& memDC, const TimelineDrawContext* modelData, const MacdGeom& geom,
 		int x, int y, int width, int height, int startIndex, int totalPts)
 	{
@@ -558,29 +561,24 @@ namespace
 		if (kdjData.empty())
 			return;
 
-		double jMin = 1e308, jMax = -1e308;
-		for (int i = 0; i < totalPts && (startIndex + i) < static_cast<int>(kdjData.size()); i++)
-		{
-			const auto& kd = kdjData[startIndex + i];
-			if (!kd.valid)
-				continue;
-			jMin = (std::min)(jMin, kd.j);
-			jMax = (std::max)(jMax, kd.j);
-		}
-		if (jMax <= jMin)
-			return;
-		if (jMin > 0.0) jMin = 0.0;
-		if (jMax < 100.0) jMax = 100.0;
+		const double jMin = J_OVERLAY_MIN;
+		const double jMax = J_OVERLAY_MAX;
 
 		const int jPadding = g_data.RDPI(4);
-		const float jUnit = (height - jPadding * 2) / static_cast<float>(jMax - jMin);
+		const int jTop = y + jPadding;
+		const int jBottom = y + height - jPadding;
+		if (jBottom <= jTop)
+			return;
+		const float jUnit = (jBottom - jTop) / static_cast<float>(jMax - jMin);
 		auto jToY = [&](double jval) {
-			return y + jPadding + static_cast<int>((jMax - jval) * jUnit);
-			};
+			// 超出量程时贴边绘制，避免曲线跑出图表区域
+			int py = jTop + static_cast<int>((jMax - jval) * jUnit);
+			return (std::max)(jTop, (std::min)(py, jBottom));
+		};
 
-		// J线量程刻度：0/100两条灰色虚线（量程含0~100时才画）
+		// J线量程刻度：0/100两条灰色虚线（样式与KDJ副图的量程边界线一致）
 		const double jRefValues[] = { 0.0, 100.0 };
-		DrawRefLines(memDC, x, width, jRefValues, 2, jToY, PS_DOT, COLOR_GRAY_MIDDLE, jMin, jMax);
+		DrawRefLines(memDC, x, width, jRefValues, 2, jToY, PS_DASH, COLOR_GRAY_GRID);
 
 		CPen jPen(PS_SOLID, 1, COLOR_BG_PURPLE);
 		CPen* pOldJPen = memDC.SelectObject(&jPen);
@@ -926,27 +924,40 @@ static CString FormatBollTitleValue(const TimelineDrawContext& ctx, const std::v
 	return threeDecimals ? CCommon::FormatETFPrice(val) : CCommon::FormatFloat(val);
 }
 
-static CString GetBollMidTitleText(const TimelineDrawContext& ctx, bool threeDecimals)
-{
-	return FormatBollTitleValue(ctx, ctx.indicatorModel ? ctx.indicatorModel->GetBollMid() : std::vector<double>(), threeDecimals);
-}
-
 static CString GetBollLowerTitleText(const TimelineDrawContext& ctx, bool threeDecimals)
 {
 	return FormatBollTitleValue(ctx, ctx.indicatorModel ? ctx.indicatorModel->GetBollLower() : std::vector<double>(), threeDecimals);
 }
 
 // 在标题栏靠右绘制布林轨项（黑标签 + 轨道色数值）
+// highlightBg 非 0 时：该整项以该背景色填充并使用白色文字（用于突出三列布林轨极值）
 static void DrawBollBandTitleItem(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH,
-	const CString& label, const CString& valText, COLORREF valColor)
+	const CString& label, const CString& valText, COLORREF valColor, COLORREF highlightBg = 0)
 {
 	if (valText.IsEmpty()) return;
 	int centerY = areaTop + titleH / 2;
 	CSize ls = memDC.GetTextExtent(label);
 	CSize vs = memDC.GetTextExtent(valText);
 	const int gap = g_data.RDPI(4);
+	const int padX = g_data.RDPI(2);
+	const int padY = g_data.RDPI(1);
 	const int itemWidth = static_cast<int>(ls.cx + vs.cx);
-	int x = (std::max)(gap, ctx.chartWidth - gap - itemWidth);
+	// 高亮时左右各留内边距，避免背景色块贴边或被裁剪
+	const int extra = (highlightBg != 0) ? padX * 2 : 0;
+	int x = (std::max)(gap, ctx.chartWidth - gap - itemWidth - extra);
+	if (highlightBg != 0)
+	{
+		// 高亮：整块填充背景色 + 白色文字（无边框）
+		const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
+		const int boxH = textH + padY * 2;
+		CRect box(x - padX, centerY - boxH / 2, x + itemWidth + padX, centerY + boxH / 2);
+		memDC.FillSolidRect(box, highlightBg);
+		memDC.SetTextColor(COLOR_WHITE);
+		memDC.TextOut(x, centerY - ls.cy / 2, label);
+		x += ls.cx;
+		memDC.TextOut(x, centerY - vs.cy / 2, valText);
+		return;
+	}
 	memDC.SetTextColor(COLOR_BLACK);
 	memDC.TextOut(x, centerY - ls.cy / 2, label);
 	x += ls.cx;
@@ -985,8 +996,8 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 
 	CString label = _T("流入:");
 	CString valText = FormatNetVolumeText(net);
-	// 布林中轨在此处靠右显示，字体自适应需同时兼顾左侧净流入与右侧中轨
-	CString bollMidText = GetBollMidTitleText(ctx, ctx.realtimeData.IsETF());
+	// 布林下轨在此处靠右显示，字体自适应需同时兼顾左侧净流入与右侧下轨
+	CString bollDnText = GetBollLowerTitleText(ctx, ctx.realtimeData.IsETF());
 
 	// 与走势图/成交量/MACD标题栏统一字体基准，空间不足时再按可用宽高等比缩小并裁剪，避免文字溢出
 	int savedDC = memDC.SaveDC();
@@ -994,8 +1005,8 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	CFont titleFont;
 	CFont* pOldTitleFont = nullptr;
 	CString sampleText = label + valText;
-	if (!bollMidText.IsEmpty())
-		sampleText += CString(_T(" 中:")) + bollMidText;
+	if (!bollDnText.IsEmpty())
+		sampleText += CString(_T(" 下:")) + bollDnText;
 	if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont,
 		TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
 		pOldTitleFont = memDC.SelectObject(&titleFont);
@@ -1009,7 +1020,9 @@ void CIndicatorChart::DrawNetInflowTitleBar(CDC& memDC, const TimelineDrawContex
 	CSize valSize = memDC.GetTextExtent(valText);
 	memDC.TextOut(xPos, centerY - valSize.cy / 2, valText);
 
-	DrawBollBandTitleItem(memDC, ctx, areaTop, titleH, _T("中:"), bollMidText, RGB(0, 0, 230));
+	// 分时三列中下轨值最小者以绿色底 + 白字突出
+	DrawBollBandTitleItem(memDC, ctx, areaTop, titleH, _T("下:"), bollDnText,
+		COLOR_GREEN_DOWN, ctx.bollLowerIsMin ? COLOR_GREEN_DOWN : 0);
 
 	if (pOldTitleFont)
 		memDC.SelectObject(pOldTitleFont);
@@ -1186,14 +1199,14 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFont;
 	CFont* pOldTitleFont = nullptr;
-	// 布林中轨在此处靠右显示，字体自适应需兼顾全部文字
-	CString bollMidText = GetBollMidTitleText(ctx, hover.viewMode == UI_VIEW_DAY_KLINE || ctx.realtimeData.IsETF());
+	// 布林下轨在此处靠右显示，字体自适应需兼顾全部文字
+	CString bollDnText = GetBollLowerTitleText(ctx, hover.viewMode == UI_VIEW_DAY_KLINE || ctx.realtimeData.IsETF());
 	{
 		CString sampleText = _T("分量:") + perVolStr + _T("分额:") + perAmtStr;
 		if (hover.viewMode == UI_VIEW_MIN5_KLINE)
 			sampleText += _T("MA5:") + formatVolumeMA(volMa5) + _T("MA10:") + formatVolumeMA(volMa10);
-		if (!bollMidText.IsEmpty())
-			sampleText += CString(_T(" 中:")) + bollMidText;
+		if (!bollDnText.IsEmpty())
+			sampleText += CString(_T(" 下:")) + bollDnText;
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFont,
 			TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
 			pOldTitleFont = memDC.SelectObject(&titleFont);
@@ -1246,8 +1259,10 @@ void CIndicatorChart::DrawVolumeTitleBar(CDC& memDC, const TimelineDrawContext& 
 		drawVolumeMA(_T("MA10:"), volMa10, prevVolMa10, RGB(0, 166, 235));
 	}
 
-	// 布林中轨靠右显示（与走势图标题栏上轨取值一致）
-	DrawBollBandTitleItem(memDC, ctx, areaTop, titleH, _T("中:"), bollMidText, RGB(0, 0, 230));
+	// 布林下轨靠右显示（与MACD标题栏中轨取值口径一致）
+	// 分时三列中下轨值最小者以绿色底 + 白字突出
+	DrawBollBandTitleItem(memDC, ctx, areaTop, titleH, _T("下:"), bollDnText,
+		COLOR_GREEN_DOWN, ctx.bollLowerIsMin ? COLOR_GREEN_DOWN : 0);
 
 	// 恢复字体与裁剪区域
 	if (pOldTitleFont != nullptr)
@@ -1376,7 +1391,7 @@ void CIndicatorChart::DrawMacdChartArea(CDC& memDC, const TimelineDrawContext& c
 	const int titleH = g_data.RDPI(16);
 	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
 
-	// 标题栏背景 + KDJ实时J值与布林下轨
+	// 标题栏背景 + KDJ实时J值与布林中轨
 	memDC.FillSolidRect(CRect(0, areaTop, ctx.chartWidth, areaTop + titleH), COLOR_LIGHT_BLUE);
 	DrawMacdTitleBar(memDC, ctx, areaTop, titleH, hover);
 
@@ -1405,22 +1420,26 @@ void CIndicatorChart::DrawMacdChartArea(CDC& memDC, const TimelineDrawContext& c
 
 void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ctx, int areaTop, int titleH, const HoverState& hover)
 {
-	// 左侧显示KDJ实时J值，右侧显示布林下轨
+	// 左侧显示KDJ实时J值（布林中轨已移至走势图标题栏左侧）
 	static const std::vector<KDJData> emptyKdjTitle;
 	const std::vector<KDJData>& kdjData = ctx.indicatorModel ? ctx.indicatorModel->GetKDJ() : emptyKdjTitle;
 
 	double kVal = 0, dVal = 0, jVal = 0;
 	bool hasJVal = false;
-	if (!hover.timelineKdjTitleTip.IsEmpty())
-		hasJVal = ParseKDJTip(hover.timelineKdjTitleTip, kVal, dVal, jVal);
-	if (!hasJVal && hover.hoveredBarIndex >= 0)
+	// 当前J值在KDJ序列中的下标（用于取前一根柱子的J值计算差值）
+	int curJIdx = -1;
+	if (hover.hoveredBarIndex >= 0)
 	{
 		int idx = ctx.startIndex + hover.hoveredBarIndex;
-		if (idx >= 0 && idx < static_cast<int>(kdjData.size()) && kdjData[idx].valid)
-		{
-			jVal = kdjData[idx].j;
-			hasJVal = true;
-		}
+		if (idx >= 0 && idx < static_cast<int>(kdjData.size()))
+			curJIdx = idx;
+	}
+	if (!hover.timelineKdjTitleTip.IsEmpty())
+		hasJVal = ParseKDJTip(hover.timelineKdjTitleTip, kVal, dVal, jVal);
+	if (!hasJVal && curJIdx >= 0 && kdjData[curJIdx].valid)
+	{
+		jVal = kdjData[curJIdx].j;
+		hasJVal = true;
 	}
 	// 非悬停时取可视区间最后一个有效J值（与布林轨标题项同口径）
 	if (!hasJVal && !kdjData.empty())
@@ -1432,6 +1451,7 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 			if (kdjData[i].valid)
 			{
 				jVal = kdjData[i].j;
+				curJIdx = i;
 				hasJVal = true;
 				break;
 			}
@@ -1443,16 +1463,71 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 	CString jValText;
 	if (hasJVal)
 		jValText.Format(_T("%.1f"), jVal);
-	CString bollDnText = GetBollLowerTitleText(ctx, ctx.realtimeData.IsETF() || hover.viewMode == UI_VIEW_DAY_KLINE);
 
+	// J值 >= 100 或 <= 0 时，J值部分改用红/绿底 + 白字突出（差值与箭头不受影响）
+	const bool jHighlight = hasJVal && ((jVal >= 100) || (jVal <= 0));
+	const COLORREF jHighlightBg = (jVal >= 100) ? COLOR_RED_UP : COLOR_GREEN_DOWN;
+
+	// 与前一根柱子的J值差值 + 方向箭头（红涨绿跌）
+	CString jDiffText;
+	CString jArrowText;
+	COLORREF jDiffColor = COLOR_GRAY_TEXT;
+	if (hasJVal && curJIdx > 0)
+	{
+		double jPrevVal = 0;
+		bool hasPrev = false;
+		for (int i = curJIdx - 1; i >= 0; --i)
+		{
+			if (kdjData[i].valid)
+			{
+				jPrevVal = kdjData[i].j;
+				hasPrev = true;
+				break;
+			}
+		}
+		if (hasPrev)
+		{
+			const double diff = jVal - jPrevVal;
+			// 先取整显示，差值不足0.5时保留一位小数，避免显示成0
+			CString intText;
+			intText.Format(_T("%.0f"), diff);
+			if ((intText == _T("0") || intText == _T("-0")) && diff != 0.0)
+			{
+				if (diff > 0)
+					jDiffText.Format(_T("+%.1f"), diff);
+				else
+					jDiffText.Format(_T("%.1f"), diff);
+			}
+			else if (diff > 0)
+			{
+				jDiffText = CString(_T("+")) + intText;
+			}
+			else
+			{
+				jDiffText = intText;
+			}
+			if (diff > 0)
+			{
+				jArrowText = _T("↑");
+				jDiffColor = COLOR_RED_UP;
+			}
+			else if (diff < 0)
+			{
+				jArrowText = _T("↓");
+				jDiffColor = COLOR_GREEN_DOWN;
+			}
+		}
+	}
 	// 标题栏字体按可用宽高自适应，并裁剪到标题栏范围内，避免窄列下文字超出范围
 	int titleSavedDC = memDC.SaveDC();
 	memDC.IntersectClipRect(0, areaTop, ctx.chartWidth, areaTop + titleH);
 	CFont titleFitFont;
 	{
 		CString sampleText = _T("J:") + (jValText.IsEmpty() ? _T("999.9") : jValText);
-		if (!bollDnText.IsEmpty())
-			sampleText += CString(_T(" 下:")) + bollDnText;
+		if (!jDiffText.IsEmpty())
+			sampleText += _T(" ") + jDiffText + _T(" ") + jArrowText;
+		if (jHighlight)
+			sampleText += _T("  ");   // J值高亮色块左右各有内边距，测宽时一并计入
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
 			TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
 			memDC.SelectObject(&titleFitFont);
@@ -1466,17 +1541,58 @@ void CIndicatorChart::DrawMacdTitleBar(CDC& memDC, const TimelineDrawContext& ct
 			: (jVal >= 50) ? COLOR_RED_UP
 			: (jVal > 0) ? COLOR_GREEN_DOWN
 			: COLOR_BG_DARK_GREEN;
+		// J值 >= 100 或 <= 0 时，J值部分改用红/绿底 + 白字突出（差值与箭头不受影响）
 		const CString jLabel = _T("J:");
 		const int xLeft = g_data.RDPI(4);
 		memDC.SetTextColor(COLOR_BLACK);
 		CSize ls = memDC.GetTextExtent(jLabel);
-		memDC.TextOut(xLeft, centerY - ls.cy / 2, jLabel);
 		memDC.SetTextColor(jColor);
 		CSize vs = memDC.GetTextExtent(jValText);
-		memDC.TextOut(xLeft + ls.cx, centerY - vs.cy / 2, jValText);
+
+		int xCur = xLeft;
+		if (jHighlight)
+		{
+			// 高亮：整块填充背景色 + 白色文字（仅 J 值部分）
+			const int padX = g_data.RDPI(2);
+			const int padY = g_data.RDPI(1);
+			const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
+			const int boxH = textH + padY * 2;
+			CRect box(xCur - padX, centerY - boxH / 2, xCur + ls.cx + vs.cx + padX, centerY + boxH / 2);
+			memDC.FillSolidRect(box, jHighlightBg);
+			memDC.SetTextColor(COLOR_WHITE);
+			memDC.TextOut(xCur, centerY - ls.cy / 2, jLabel);
+			xCur += ls.cx;
+			memDC.TextOut(xCur, centerY - vs.cy / 2, jValText);
+			xCur += vs.cx + padX;   // 跨过高亮色块右侧内边距
+		}
+		else
+		{
+			memDC.SetTextColor(COLOR_BLACK);
+			memDC.TextOut(xCur, centerY - ls.cy / 2, jLabel);
+			xCur += ls.cx;
+			memDC.SetTextColor(jColor);
+			memDC.TextOut(xCur, centerY - vs.cy / 2, jValText);
+			xCur += vs.cx;
+		}
+
+		// 差值 + 方向箭头（红涨绿跌）
+		if (!jDiffText.IsEmpty())
+		{
+			xCur += g_data.RDPI(3);
+			memDC.SetTextColor(jDiffColor);
+			CSize ds = memDC.GetTextExtent(jDiffText);
+			memDC.TextOut(xCur, centerY - ds.cy / 2, jDiffText);
+			xCur += ds.cx;
+			if (!jArrowText.IsEmpty())
+			{
+				xCur += g_data.RDPI(2);
+				CSize as = memDC.GetTextExtent(jArrowText);
+				memDC.TextOut(xCur, centerY - as.cy / 2, jArrowText);
+			}
+		}
 	}
 
-	DrawBollBandTitleItem(memDC, ctx, areaTop, titleH, _T("下:"), bollDnText, COLOR_GREEN_DOWN);
+	// 布林中轨已移至走势图标题栏左侧显示，此处不再重复
 	memDC.RestoreDC(titleSavedDC);
 }
 

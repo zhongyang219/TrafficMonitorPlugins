@@ -10,6 +10,7 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <mutex>
 
 UIViewMode defualt_view_mode = UI_VIEW_TIMELINE;
 
@@ -69,9 +70,13 @@ void CCommon::WriteLog(const char* str_text, LPCTSTR file_path)
 {
 	if (file_path == nullptr) file_path = g_data.m_log_path.c_str();
 
-	static std::string last_text;
+	// 常驻堆对象 + 互斥锁：避免多线程并发写日志数据竞争，
+	// 以及退出阶段函数内 static 先于工作线程析构导致的崩溃
+	static std::mutex* log_mutex = new std::mutex;
+	static std::string* last_text = new std::string;
+	std::lock_guard<std::mutex> lock(*log_mutex);
 	//过滤相同内容的日志
-	if (last_text != str_text)
+	if (*last_text != str_text)
 	{
 		SYSTEMTIME cur_time;
 		GetLocalTime(&cur_time);
@@ -82,7 +87,7 @@ void CCommon::WriteLog(const char* str_text, LPCTSTR file_path)
 		file << buff;
 		file << str_text << std::endl;
 
-		last_text = str_text;
+		*last_text = str_text;
 	}
 }
 

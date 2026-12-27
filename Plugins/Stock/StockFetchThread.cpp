@@ -4,6 +4,7 @@
 #include "Common.h"
 #include "Stock.h"
 #include "StockHttpFetcher.h"
+#include "NetFetch.h"
 #include "FloatingWnd.h"
 #include <afxwin.h>
 #include <afxinet.h>
@@ -23,8 +24,12 @@ enum ChartType
 
 CStockFetchThread& CStockFetchThread::Instance()
 {
-	static CStockFetchThread instance;
-	return instance;
+	// 常驻单例，故意不参与 CRT 静态析构：
+	// 函数内 static 的构造晚于 Stock::m_instance / CDataManager::m_instance，
+	// 会先于它们析构，在 DLL 卸载阶段触发 Stop() 并造成析构顺序倒置与重复 Stop。
+	// 线程由 Stock::~Stock() 显式调用 Stop() 统一收尾。
+	static CStockFetchThread* instance = new CStockFetchThread;
+	return *instance;
 }
 
 CStockFetchThread::CStockFetchThread()
@@ -33,12 +38,13 @@ CStockFetchThread::CStockFetchThread()
 
 CStockFetchThread::~CStockFetchThread()
 {
-	Stop();
+	// 不在此处调用 Stop()：析构发生在 CRT/DLL 卸载阶段，此时已不适合等待或销毁线程
 }
 
 void CStockFetchThread::Start()
 {
-	if (m_started.exchange(true))
+	std::lock_guard<std::mutex> stopLock(m_stop_mutex);
+	if (m_started.load())
 	{
 		CCommon::WriteLog(L"[FetchThread] 已启动过，跳过", g_data.m_log_path.c_str());
 		return;
@@ -46,39 +52,42 @@ void CStockFetchThread::Start()
 
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
 
+	m_log_path = g_data.m_log_path;
 	m_stopping = false;
+	m_chart_exited = false;
+	m_realtime_exited = false;
+	CNetFetch::SetAbort(false);
 
-	// 启动图表线程（即时任务/后台任务/图表定时获取）
-	CWinThread* pThread = AfxBeginThread(ThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
+	// 保持 MFC 默认的 m_bAutoDelete=TRUE：CWinThread 对象与线程句柄由 MFC 在工作线程
+	// 真正结束时自行释放，Stop() 在 DLL 卸载阶段绝不能触碰它们。
+	// 先以挂起状态创建两个线程，全部成功后再一并启动，避免只启动一半。
+	CWinThread* pThread = AfxBeginThread(KLineDataThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
 	if (pThread == nullptr)
-	{
-		m_started = false;
 		return;
-	}
-	pThread->m_bAutoDelete = FALSE;
-	m_thread_handle = pThread->m_hThread;
-	m_pThread = pThread;
-	ResumeThread(m_thread_handle);
 
-	// 启动实时行情线程（所有股票价格+五档，独立运行不阻塞图表线程）
 	CWinThread* pRtThread = AfxBeginThread(RealtimeThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
 	if (pRtThread == nullptr)
 	{
-		m_started = false;
+		m_stopping = true;
+		ResumeThread(pThread->m_hThread);
 		return;
 	}
-	pRtThread->m_bAutoDelete = FALSE;
-	m_realtime_thread_handle = pRtThread->m_hThread;
-	m_realtime_pThread = pRtThread;
-	ResumeThread(m_realtime_thread_handle);
+
+	m_started = true;
+
+	ResumeThread(pThread->m_hThread);
+	ResumeThread(pRtThread->m_hThread);
 }
 
 void CStockFetchThread::Stop()
 {
+	std::lock_guard<std::mutex> stopLock(m_stop_mutex);
 	if (!m_started.exchange(false))
 		return;
 
 	m_stopping = true;
+	// 通知正在执行的 WinINet 请求尽快放弃，避免退出时长时间卡在 HTTP 上
+	CNetFetch::SetAbort(true);
 
 	// 唤醒图表线程
 	{
@@ -89,36 +98,41 @@ void CStockFetchThread::Stop()
 	}
 	m_cv.notify_all();
 
-	// 唤醒实时行情线程
-	m_realtime_cv.notify_all();
-
-	// 等待图表线程退出（最多2秒，超时则强制终止）
-	if (m_thread_handle != nullptr)
+	// 唤醒实时行情线程：必须在持锁状态下通知，否则可能发生在线程检查 m_stopping
+	// 之后、进入 wait_for 之前，导致唤醒丢失、线程睡到下一个定时周期
 	{
-		DWORD waitResult = WaitForSingleObject(m_thread_handle, 2000);
-		if (waitResult != WAIT_OBJECT_0)
-			TerminateThread(m_thread_handle, 0);
-		CloseHandle(m_thread_handle);
-		m_thread_handle = nullptr;
+		std::lock_guard<std::mutex> lock(m_realtime_mutex);
+		m_realtime_cv.notify_all();
 	}
-	delete m_pThread;
-	m_pThread = nullptr;
+
+	// 关键：绝不能在此 WaitForSingleObject / WaitForMultipleObjects 等待线程句柄结束。
+	// Stop() 由 Stock 全局对象析构调用，位于 DLL_PROCESS_DETACH 的加载器锁内；
+	// 工作线程从 Run()/RunRealtime() 返回后，CRT 的 _endthreadex 需要同一把加载器锁
+	// 来派发 DLL_THREAD_DETACH（以及 MFC 的线程清理），于是形成 ABBA 死锁：
+	// 线程已经执行完业务代码（退出标记已置位），句柄却永远不会变为已信号状态。
+	// 这里只等待两个线程执行完 Stock.dll 内的代码（退出标记在 Run() 返回前设置），
+	// 之后的 MFC/CRT 收尾在加载器锁释放后自然完成；也不 delete CWinThread、
+	// 不 CloseHandle、不 TerminateThread，一切交由 MFC 的 m_bAutoDelete 管理。
+	DWORD waitStart = GetTickCount();
+	while (!m_chart_exited.load() || !m_realtime_exited.load())
+	{
+		if (GetTickCount() - waitStart >= 2000)
+		{
+			// 仅在异常超时时记录日志，正常退出保持安静
+			char msg[128];
+			sprintf_s(msg, "[FetchThread] Stop timeout: chart=%d realtime=%d",
+				m_chart_exited.load() ? 1 : 0, m_realtime_exited.load() ? 1 : 0);
+			OutputDebugStringA(msg);
+			OutputDebugStringA("\n");
+			CCommon::WriteLog(msg, m_log_path.empty() ? nullptr : m_log_path.c_str());
+			m_busy = false;
+			return;
+		}
+		Sleep(10);
+	}
+
 	m_busy = false;
-
-	// 等待实时行情线程退出（最多2秒，超时则强制终止）
-	if (m_realtime_thread_handle != nullptr)
-	{
-		DWORD waitResult = WaitForSingleObject(m_realtime_thread_handle, 2000);
-		if (waitResult != WAIT_OBJECT_0)
-			TerminateThread(m_realtime_thread_handle, 0);
-		CloseHandle(m_realtime_thread_handle);
-		m_realtime_thread_handle = nullptr;
-	}
-	delete m_realtime_pThread;
-	m_realtime_pThread = nullptr;
 	m_realtime_last_fetch = 0;
-
-	m_tick_states.clear();
 }
 
 void CStockFetchThread::PostTask(Task task)
@@ -193,18 +207,31 @@ time_t CStockFetchThread::GetChartInterval(int type)
 	}
 }
 
-UINT CStockFetchThread::ThreadProc(LPVOID pParam)
+UINT CStockFetchThread::KLineDataThreadProc(LPVOID pParam)
 {
 	CStockFetchThread* pThis = static_cast<CStockFetchThread*>(pParam);
-	pThis->Run();
+	pThis->GetKLineData();
 	return 0;
 }
 
-void CStockFetchThread::Run()
+void CStockFetchThread::GetKLineData()
 {
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
+	struct CExitFlagScope
+	{
+		CStockFetchThread* p;
+		explicit CExitFlagScope(CStockFetchThread* p) : p(p) {}
+		~CExitFlagScope() { p->m_chart_exited.store(true); }
+	} exitFlagScope(this);
+
+	if (m_stopping.load())
+		return;
 	// 初始化时获取一次全量数据
 	FetchAllData();
+
+	// 逐笔成交：启动时全量抓取一次（当日首抓整批覆盖写入），之后由主循环每 TICK_INTERVAL 秒增量抓取
+	FetchTransactions();
+	m_tick_last_fetch = time(nullptr);
 
 	while (true)
 	{
@@ -376,6 +403,38 @@ void CStockFetchThread::Run()
 			}
 		}
 
+		// 2.6 逐笔成交定时获取：每 TICK_INTERVAL 秒抓取关注股票的最新成交
+		{
+			bool doTick = false;
+			{
+				std::lock_guard<std::mutex> lock(m_mutex);
+				if (m_stopping.load())
+					return;
+				if (time(nullptr) - m_tick_last_fetch >= TICK_INTERVAL)
+				{
+					m_tick_last_fetch = time(nullptr);
+					doTick = true;
+				}
+			}
+			if (doTick)
+			{
+				if (m_stopping.load())
+					return;
+				try
+				{
+					FetchTransactions();
+				}
+				catch (CInternetException* e)
+				{
+					e->Delete();
+				}
+				catch (...)
+				{
+				}
+				continue;  // 立即检查下一个任务/到期项
+			}
+		}
+
 		// 3. 没有即时任务也没有到时的图表任务，计算等待时间
 		{
 			std::unique_lock<std::mutex> lock(m_mutex);
@@ -408,16 +467,21 @@ void CStockFetchThread::Run()
 UINT CStockFetchThread::RealtimeThreadProc(LPVOID pParam)
 {
 	CStockFetchThread* pThis = static_cast<CStockFetchThread*>(pParam);
-	pThis->RunRealtime();
+	pThis->GetRealtimeData();
 	return 0;
 }
 
-void CStockFetchThread::RunRealtime()
+void CStockFetchThread::GetRealtimeData()
 {
 	AFX_MANAGE_STATE(AfxGetStaticModuleState());
+	struct CExitFlagScope
+	{
+		CStockFetchThread* p;
+		explicit CExitFlagScope(CStockFetchThread* p) : p(p) {}
+		~CExitFlagScope() { p->m_realtime_exited.store(true); }
+	} exitFlagScope(this);
 
 	time_t lastFetch = 0;
-	time_t lastTickFetch = 0;
 
 	while (true)
 	{
@@ -428,19 +492,9 @@ void CStockFetchThread::RunRealtime()
 		bool bFullDay = g_data.m_setting_data.m_full_day == 1;
 		bool bHttpFetch = bTradingSession || bFullDay;
 
-		// ===== 非交易时段：收盘后仍补齐一次当日逐笔，其余时间等待（可被 Stop 唤醒） =====
+		// ===== 非交易时段：不做 HTTP 行情抓取，等待（可被 Stop 唤醒） =====
 		if (!bHttpFetch)
 		{
-			time_t closeNow = time(nullptr);
-			tm closeTm = {};
-			localtime_s(&closeTm, &closeNow);
-			// 15:00~24:00 之间每分钟尝试一次：当日页面不再变化，抓满后只会命中一次重叠页+一个空页
-			if (closeTm.tm_hour >= 15 && closeNow - lastTickFetch >= 60)
-			{
-				FetchTransactions();
-				lastTickFetch = time(nullptr);
-			}
-
 			std::unique_lock<std::mutex> lock(m_realtime_mutex);
 			if (m_stopping.load())
 				return;
@@ -471,9 +525,6 @@ void CStockFetchThread::RunRealtime()
 		if (elapsed >= interval)
 		{
 			FetchRealtimeByHttp();
-			// 逐笔成交仅在连续竞价/收盘后时段抓取，避免盘前拿到上一交易日数据
-			//if (CCommon::GetTradingMinute(now) >= 0)
-			FetchTransactions();
 			lastFetch = time(nullptr);
 			m_realtime_last_fetch = lastFetch;
 			continue;
