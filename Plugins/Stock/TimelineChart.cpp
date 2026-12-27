@@ -1828,11 +1828,11 @@ void CTimelineChart::DrawDayKLinePriceChart(CDC& memDC, const TimelineDrawContex
 	}
 }
 
-// 标题栏左侧布林中轨项（黑标签 + 蓝色数值）
-// highlight 为 true 时以蓝色底 + 白字突出（用于三列布林中轨最小值）
+// 标题栏指定位置绘制布林轨项（黑标签 + 轨道色数值）
+// highlightBg 非 0 时：该整项以该背景色填充并使用白色文字（用于突出三列布林轨极值）
 // 返回绘制结束后的 x 坐标
-static int DrawBollMidTitleItem(CDC& memDC, int x, int centerY,
-	const CString& label, const CString& valText, bool highlight)
+static int DrawBollTitleItemAt(CDC& memDC, int x, int centerY,
+	const CString& label, const CString& valText, COLORREF valColor, COLORREF highlightBg = 0)
 {
 	if (valText.IsEmpty())
 		return x;
@@ -1841,13 +1841,13 @@ static int DrawBollMidTitleItem(CDC& memDC, int x, int centerY,
 	CSize vs = memDC.GetTextExtent(valText);
 	const int padX = g_data.RDPI(2);
 	const int padY = g_data.RDPI(1);
-	if (highlight)
+	if (highlightBg != 0)
 	{
-		// 高亮：蓝色底 + 白色文字（无边框）
+		// 高亮：整块填充背景色 + 白色文字（无边框）
 		const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
 		const int boxH = textH + padY * 2;
 		CRect box(x - padX, centerY - boxH / 2, x + ls.cx + vs.cx + padX, centerY + boxH / 2);
-		memDC.FillSolidRect(box, RGB(0, 0, 230));
+		memDC.FillSolidRect(box, highlightBg);
 		memDC.SetTextColor(COLOR_WHITE);
 		memDC.TextOut(x, centerY - ls.cy / 2, label);
 		x += ls.cx;
@@ -1858,7 +1858,7 @@ static int DrawBollMidTitleItem(CDC& memDC, int x, int centerY,
 	memDC.SetTextColor(COLOR_BLACK);
 	memDC.TextOut(x, centerY - ls.cy / 2, label);
 	x += ls.cx;
-	memDC.SetTextColor(RGB(0, 0, 230));
+	memDC.SetTextColor(valColor);
 	memDC.TextOut(x, centerY - vs.cy / 2, valText);
 	return x + vs.cx;
 }
@@ -1870,12 +1870,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 	int titleH = g_data.RDPI(16);
 	int oldBkMode = memDC.SetBkMode(TRANSPARENT);
 
-	// 布林中轨数值（标题栏左侧显示；ETF与日K线用三位小数）
+	// 布林上轨/中轨数值：标题栏左侧显示上轨、右侧显示中轨（ETF与日K线用三位小数）
 	const bool bollThreeDecimals = isETF || hover.viewMode == UI_VIEW_DAY_KLINE;
+	CString bollUpText;
 	CString bollMidText;
 	if (ctx.indicatorModel)
 	{
+		double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
 		double bollMid = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollMid(), ctx.startIndex, ctx.visibleCount);
+		if (bollUp > 0)
+			bollUpText = bollThreeDecimals ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp);
 		if (bollMid > 0)
 			bollMidText = bollThreeDecimals ? CCommon::FormatETFPrice(bollMid) : CCommon::FormatFloat(bollMid);
 	}
@@ -1893,10 +1897,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			sampleText = hover.timelinePriceTitleTip;
 		else
 		{
-			// 左侧中轨 + 右侧上轨，测宽时一并计入，避免窄列下文字被裁剪
-			sampleText = _T("上:9999.99");
+			// 测宽样例只按「上轨 + 中轨」两项计算，与标题栏实际绘制量一致；
+			// 多算一项会让窄列下字体被无谓缩小
+			CString upSample;
+			if (!bollUpText.IsEmpty())
+				upSample = CString(_T("上:")) + bollUpText;
+			else
+				upSample = _T("上:9999.99");
+			sampleText = upSample;
 			if (!bollMidText.IsEmpty())
-				sampleText = CString(_T("中:")) + bollMidText + _T(" ") + sampleText;
+				sampleText += _T(" ") + CString(_T("中:")) + bollMidText;
 		}
 		if (CreateFittedTitleFont(memDC, sampleText, ctx.chartWidth - g_data.RDPI(8), titleH, titleFitFont,
 			TITLE_BAR_MIN_FONT_HEIGHT, TITLE_BAR_FONT_SCALE))
@@ -1917,10 +1927,10 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CString label;
 			CString value;
 			COLORREF valueColor;
-			bool highlight{ false };   // 高亮：红色底 + 白字（用于突出三列布林上轨最大值）
+			COLORREF highlightBg{ 0 };   // 非 0 时：该整项以该背景色填充并使用白色文字（突出三列布林轨极值）
 			TitleItem() = default;
-			TitleItem(const CString& l, const CString& v, COLORREF c, bool h = false)
-				: label(l), value(v), valueColor(c), highlight(h) {
+			TitleItem(const CString& l, const CString& v, COLORREF c, COLORREF h = 0)
+				: label(l), value(v), valueColor(c), highlightBg(h) {
 			}
 		};
 		std::vector<TitleItem> items;
@@ -1952,18 +1962,13 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 
 		if (ctx.priceTitleMode == PriceTitleMode::CurrentOnly || ctx.priceTitleMode == PriceTitleMode::AverageOnly)
 		{
-			// 30分钟/5分钟列：走势图标题栏仅展示最新布林上轨（中轨在下方图、下轨在MACD图标题栏）
-			bool hasBoll = false;
-			if (ctx.indicatorModel)
+			// 30分钟/5分钟列：标题栏左侧显示最新布林上轨，右侧显示中轨（无布林数据时回退为现价/均价）
+			bool hasBoll = !bollUpText.IsEmpty();
+			if (hasBoll && !bollMidText.IsEmpty())
 			{
-				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-				if (bollUp > 0)
-				{
-					// 三列中上轨最大者用红色底 + 白字突出
-					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp),
-						COLOR_RED_UP, ctx.bollUpperIsMax });
-					hasBoll = true;
-				}
+				// 三列中中轨最小者用蓝色底 + 白字突出
+				items.push_back({ _T("中:"), bollMidText, RGB(0, 0, 230),
+					ctx.bollMidIsMin ? RGB(0, 0, 230) : 0 });
 			}
 			// 无有效布林数据时回退：30分钟显示现价、5分钟显示均价
 			if (!hasBoll)
@@ -1988,16 +1993,12 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		}
 		else
 		{
-			// 分时右列：右侧仅展示最新布林上轨（中轨在下方图、下轨在MACD图标题栏）
-			if (ctx.indicatorModel)
+			// 分时右列：标题栏左侧显示最新布林上轨，右侧显示中轨
+			if (!bollUpText.IsEmpty() && !bollMidText.IsEmpty())
 			{
-				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-				if (bollUp > 0)
-				{
-					// 三列中上轨最大者用红色底 + 白字突出
-					items.push_back({ _T("上:"), isETF ? CCommon::FormatETFPrice(bollUp) : CCommon::FormatFloat(bollUp),
-						COLOR_RED_UP, ctx.bollUpperIsMax });
-				}
+				// 三列中中轨最小者用蓝色底 + 白字突出
+				items.push_back({ _T("中:"), bollMidText, RGB(0, 0, 230),
+					ctx.bollMidIsMin ? RGB(0, 0, 230) : 0 });
 			}
 
 			/*bool isHovering = (hover.hoveredBarIndex >= 0 && hover.isHoveringVolume);
@@ -2010,8 +2011,9 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			// 净值已移至右侧盘口标题栏显示
 		}
 
-		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
-		DrawBollMidTitleItem(memDC, g_data.RDPI(4), areaTop + titleH / 2, _T("中:"), bollMidText, ctx.bollMidIsMin);
+		// 左侧：布林上轨（三列中最大者用红底 + 白字突出）
+		DrawBollTitleItemAt(memDC, g_data.RDPI(4), areaTop + titleH / 2, _T("上:"), bollUpText, COLOR_RED_UP,
+			ctx.bollUpperIsMax ? COLOR_RED_UP : 0);
 
 		// 右对齐绘制
 		const int gap = g_data.RDPI(4);
@@ -2021,7 +2023,7 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		for (size_t i = 0; i < items.size(); i++)
 		{
 			totalWidth += memDC.GetTextExtent(items[i].label).cx + memDC.GetTextExtent(items[i].value).cx;
-			if (items[i].highlight)
+			if (items[i].highlightBg != 0)
 				totalWidth += hlPadX * 2;
 			if (i + 1 < items.size())
 				totalWidth += gap;
@@ -2032,19 +2034,20 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		{
 			CSize ls = memDC.GetTextExtent(item.label);
 			CSize vs = memDC.GetTextExtent(item.value);
-			if (item.highlight)
+			const bool highlight = (item.highlightBg != 0);
+			if (highlight)
 			{
-				// 高亮：红色底 + 白色文字（无边框）
+				// 高亮：整项填充背景色 + 白色文字（无边框）
 				const int textH = static_cast<int>((std::max)(ls.cy, vs.cy));
 				const int boxH = textH + hlPadY * 2;
 				CRect box(xPos - hlPadX, centerY - boxH / 2,
 					xPos + ls.cx + vs.cx + hlPadX, centerY + boxH / 2);
-				memDC.FillSolidRect(box, COLOR_RED_UP);
+				memDC.FillSolidRect(box, item.highlightBg);
 			}
-			memDC.SetTextColor(item.highlight ? COLOR_WHITE : COLOR_BLACK);
+			memDC.SetTextColor(highlight ? COLOR_WHITE : COLOR_BLACK);
 			memDC.TextOut(xPos, centerY - ls.cy / 2, item.label);
 			xPos += ls.cx;
-			memDC.SetTextColor(item.highlight ? COLOR_WHITE : item.valueColor);
+			memDC.SetTextColor(highlight ? COLOR_WHITE : item.valueColor);
 			memDC.TextOut(xPos, centerY - vs.cy / 2, item.value);
 			xPos += vs.cx + gap;
 		}
@@ -2087,17 +2090,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			drawKLineLabel(_T("开:"), kp.open, COLOR_BLACK, (kp.open >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 			drawKLineLabel(_T("收:"), kp.close, COLOR_BLACK, (kp.close >= prevClose ? COLOR_RED_UP : COLOR_GREEN_DOWN));
 
-			// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
-			DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
+			// 左侧：布林上轨（三列中最大者用红底 + 白字突出）
+			DrawBollTitleItemAt(memDC, xPos, centerY, _T("上:"), bollUpText, COLOR_RED_UP,
+				ctx.bollUpperIsMax ? COLOR_RED_UP : 0);
 
-			// 右侧：布林带实时上轨（红），中轨移至左侧标题栏，下轨移至下方成交量图标题栏
+			// 右侧：布林带实时中轨（蓝），上轨移至左侧标题栏，下轨移至下方成交量图标题栏
 			if (ctx.indicatorModel)
 			{
-				double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-
 				struct BollTitleItem { CString label; CString value; COLORREF color; };
 				std::vector<BollTitleItem> bollItems;
-				if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatETFPrice(bollUp), COLOR_RED_UP });
+				if (!bollMidText.IsEmpty()) bollItems.push_back({ _T("中:"), bollMidText, RGB(0, 0, 230) });
 
 				const int gap = g_data.RDPI(4);
 				int totalWidth = 0;
@@ -2156,17 +2158,14 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
 
-		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
-		DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
+		// 左侧：布林上轨（三列中最大者用红底 + 白字突出）
+		DrawBollTitleItemAt(memDC, xPos, centerY, _T("上:"), bollUpText, COLOR_RED_UP,
+			ctx.bollUpperIsMax ? COLOR_RED_UP : 0);
 
-		// 布林带实时上轨（红），置于右侧 溢/净（或均）数值的左侧；中轨移至左侧标题栏，下轨移至下方成交量图标题栏
+		// 布林带实时中轨（蓝），置于右侧 溢/净（或均）数值的左侧；上轨移至左侧标题栏，下轨移至下方成交量图标题栏
 		struct BollTitleItem { CString label; CString value; COLORREF color; };
 		std::vector<BollTitleItem> bollItems;
-		if (ctx.indicatorModel)
-		{
-			double bollUp = GetLatestVisibleIndicatorValue(ctx.indicatorModel->GetBollUpper(), ctx.startIndex, ctx.visibleCount);
-			if (bollUp > 0)  bollItems.push_back({ _T("上:"), CCommon::FormatFloat(bollUp), COLOR_RED_UP });
-		}
+		if (!bollMidText.IsEmpty()) bollItems.push_back({ _T("中:"), bollMidText, RGB(0, 0, 230) });
 		const int titleGap = g_data.RDPI(4);
 		int bollWidth = 0;
 		for (size_t i = 0; i < bollItems.size(); i++)
@@ -2282,8 +2281,16 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 		// 左侧：现价
 		drawLabelValue(_T("现:"), ctx.realtimeData.currentPrice, COLOR_BLACK, cmpPrevClose(ctx.realtimeData.currentPrice));
 
-		// 左侧：布林中轨（三列中最小者以蓝色底 + 白字突出）
-		DrawBollMidTitleItem(memDC, xPos, centerY, _T("中:"), bollMidText, ctx.bollMidIsMin);
+		// 左侧：布林上轨（三列中最大者用红底 + 白字突出）
+		DrawBollTitleItemAt(memDC, xPos, centerY, _T("上:"), bollUpText, COLOR_RED_UP,
+			ctx.bollUpperIsMax ? COLOR_RED_UP : 0);
+
+		// 右侧：布林中轨（蓝）紧邻 净/溢（或均）数值左侧
+		int midItemWidth = 0;
+		if (!bollMidText.IsEmpty())
+			midItemWidth = memDC.GetTextExtent(_T("中:")).cx + memDC.GetTextExtent(bollMidText).cx;
+		const int midGap = g_data.RDPI(4);
+		const int midExtra = bollMidText.IsEmpty() ? 0 : midItemWidth + midGap;
 
 		// 右侧：ETF显示净:xx 溢:+/-xx%，股票显示均:xx
 		if (ctx.realtimeData.IsETF())
@@ -2311,7 +2318,12 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			CSize premLs = memDC.GetTextExtent(premLabel);
 			CSize premVs = memDC.GetTextExtent(premVal);
 
-			int rightX = ctx.chartWidth - g_data.RDPI(4) - iopvLs.cx - iopvVs.cx - premLs.cx - premVs.cx;
+			int rightX = ctx.chartWidth - g_data.RDPI(4) - iopvLs.cx - iopvVs.cx - premLs.cx - premVs.cx - midExtra;
+
+			// 布林中轨（三列中最小者用蓝底 + 白字突出）
+			DrawBollTitleItemAt(memDC, rightX, centerY, _T("中:"), bollMidText, RGB(0, 0, 230),
+				ctx.bollMidIsMin ? RGB(0, 0, 230) : 0);
+			rightX += midExtra;
 
 			memDC.SetTextColor(COLOR_BLACK);
 			memDC.TextOut(rightX, centerY - premLs.cy / 2, premLabel);
@@ -2332,7 +2344,13 @@ void CTimelineChart::DrawPriceChartArea(CDC& memDC, const TimelineDrawContext& c
 			COLORREF avgColor = cmpPrevClose(dispAvgPrice);
 			CSize avgLs = memDC.GetTextExtent(avgLabel);
 			CSize avgVs = memDC.GetTextExtent(avgVal);
-			int rightX = ctx.chartWidth - g_data.RDPI(4) - avgLs.cx - avgVs.cx;
+			int rightX = ctx.chartWidth - g_data.RDPI(4) - avgLs.cx - avgVs.cx - midExtra;
+
+			// 布林中轨（三列中最小者用蓝底 + 白字突出）
+			DrawBollTitleItemAt(memDC, rightX, centerY, _T("中:"), bollMidText, RGB(0, 0, 230),
+				ctx.bollMidIsMin ? RGB(0, 0, 230) : 0);
+			rightX += midExtra;
+
 			memDC.SetTextColor(COLOR_BLACK);
 			memDC.TextOut(rightX, centerY - avgLs.cy / 2, avgLabel);
 			rightX += avgLs.cx;
