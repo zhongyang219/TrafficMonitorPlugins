@@ -321,7 +321,7 @@ A generic HTTP / JSON fetcher plugin for [TrafficMonitor](https://github.com/zho
 
 ### PeripheralBatteryPlugin
 
-Shows the battery level of peripheral devices in the taskbar: Bluetooth devices such as headphones (using the battery level Windows itself knows, no vendor app needed) and Logitech mice connected through a LIGHTSPEED / Unifying / Bolt receiver (queried directly via HID++, no G Hub needed). The value turns red with a notification on low battery and green while charging, and updates within a few seconds when a device connects or disconnects. English and Simplified Chinese interface.
+Shows the battery level of peripheral devices in the taskbar: Bluetooth devices such as headphones (using the battery level Windows itself knows, no vendor app needed) and Logitech mice and wireless keyboards connected through a LIGHTSPEED / Unifying / Bolt receiver (queried directly via HID++, no G Hub needed). The value turns red with a notification on low battery and green while charging, and updates within a few seconds when a device connects or disconnects. English and Simplified Chinese interface.
 
 ![](https://github.com/Ariazonaa/PeripheralBatteryPlugin/raw/main/docs/taskbar.png)
 
